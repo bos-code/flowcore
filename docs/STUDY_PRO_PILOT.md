@@ -1,0 +1,3 @@
+# First integration (planned)
+
+Reproduce existing bulk question import failure locally with synthetic questions; inspect HTTP limits, timeouts, validation, memory and insert behavior. Do not assume root cause. Study Pro durably stores upload and import record, reconciles submission handoff with an idempotency key, receives job ID and delegates controlled batches to an authorized handler. Use stable per-import row IDs and database constraints; distinguish genuine duplicate questions from replay. Report valid/invalid/failed/pending/canceled counts and per-row reasons. Test 1,000 and 10,000 imports, interruption, resume, duplicate protection, authorization and baseline comparison. No production changes in foundation phase.
