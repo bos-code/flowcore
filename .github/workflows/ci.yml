@@ -19,7 +19,12 @@ jobs:
           cache: false
       - name: Formatting
         shell: bash
-        run: test -z "$(gofmt -l .)"
+        run: |
+          files="$(gofmt -l .)"
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
       - run: go vet ./...
       - run: go test ./...
       - run: go build ./...

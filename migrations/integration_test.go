@@ -142,7 +142,7 @@ func TestPostgresFoundation(t *testing.T) {
 	reject("INSERT INTO flowcore.task_attempts(task_id,attempt_number,worker_id) VALUES ("+missing+",1,'worker-b');", "23503")
 	reject("UPDATE flowcore.task_attempts SET outcome='succeeded' WHERE task_id="+task+";", "23514")
 	t.Log("PASS uniqueness, foreign keys, state, attempts, payload and lease constraints")
-	must("BEGIN; INSERT INTO flowcore.jobs(idempotency_key,request_hash) VALUES ('rollback-seed',"+hash+"); ROLLBACK;")
+	must("BEGIN; INSERT INTO flowcore.jobs(idempotency_key,request_hash) VALUES ('rollback-seed'," + hash + "); ROLLBACK;")
 	assert("SELECT count(*) FROM flowcore.jobs WHERE idempotency_key='rollback-seed';", "0")
 	failed := append(append([]migration(nil), all...), migration{2, "0002_failure.sql", "CREATE TABLE flowcore.rollback_probe(id integer); SELECT 1/0;"})
 	if out, err := run(failed); err == nil || !strings.Contains(out, "division by zero") {
