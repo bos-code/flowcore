@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,9 +39,13 @@ type PoolStats struct {
 // Store owns an isolated, bounded PostgreSQL connection pool and its timeout
 // configuration. Callers must invoke Close when shutting down.
 type Store struct {
-	pool     *pgxpool.Pool
-	timeouts Timeouts
-	closed   atomic.Bool
+	pool              *pgxpool.Pool
+	timeouts          Timeouts
+	shuttingDown      atomic.Bool
+	closed            atomic.Bool
+	readinessMu       sync.Mutex
+	inFlightReadiness *readinessCall
+	readinessProbe    func(context.Context) error
 }
 
 // New validates cfg and constructs a bounded PostgreSQL connection pool without

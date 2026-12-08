@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -13,47 +14,126 @@ import (
 
 	"github.com/bos-code/flowcore/internal/api"
 	"github.com/bos-code/flowcore/internal/config"
+	"github.com/bos-code/flowcore/internal/store/postgres"
 )
+
+const defaultShutdownTimeout = 5 * time.Second
+
+type runOptions struct {
+	shutdownTimeout time.Duration
+	wrapHandler     func(http.Handler) http.Handler
+	onListening     func(addr string, store *postgres.Store)
+}
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(log); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, log, runOptions{shutdownTimeout: defaultShutdownTimeout}); err != nil {
 		log.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
+func run(ctx context.Context, log *slog.Logger, opts runOptions) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if log == nil {
+		log = slog.New(slog.NewJSONHandler(io.Discard, nil))
+	}
+
 	addr, err := config.ListenAddr()
 	if err != nil {
 		return err
 	}
+	dbCfg, err := config.LoadDatabaseConfig()
+	if err != nil {
+		return err
+	}
+
+	store, err := postgres.New(ctx, dbCfg)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	log.LogAttrs(ctx, slog.LevelInfo, "database pool configured", dbCfg.LogAttrs()...)
+
+	startupCtx, cancelStartup := store.WithHealthTimeout(ctx)
+	if err := store.CheckReadiness(startupCtx); err != nil {
+		reason := postgres.ReasonOf(err)
+		if reason == "" {
+			reason = postgres.ReasonDatabaseUnavailable
+		}
+		log.Warn("database startup probe not ready", "reason", reason)
+	} else {
+		log.Info("database connected and schema verified")
+	}
+	cancelStartup()
+
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	srv := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+
+	handler := api.NewHandler(store, log)
+	if opts.wrapHandler != nil {
+		handler = opts.wrapHandler(handler)
+	}
+
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+
 	result := make(chan error, 1)
 	go func() { result <- srv.Serve(listener) }()
-	log.Info("prototype listening", "address", listener.Addr().String())
+
+	log.Info("flowcore listening", "address", listener.Addr().String())
+	if opts.onListening != nil {
+		opts.onListening(listener.Addr().String(), store)
+	}
+
 	select {
 	case err := <-result:
+		store.Close()
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			_ = srv.Close()
-			return err
+		store.MarkShuttingDown()
+		log.Info("shutting down server")
+
+		shutdownTimeout := opts.shutdownTimeout
+		if shutdownTimeout <= 0 {
+			shutdownTimeout = defaultShutdownTimeout
 		}
-		if err := <-result; !errors.Is(err, http.ErrServerClosed) {
-			return err
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+
+		shutdownErr := srv.Shutdown(shutdownCtx)
+		if shutdownErr != nil {
+			log.Warn("graceful HTTP shutdown timed out, forcing close", "error", shutdownErr)
+			_ = srv.Close()
+		}
+
+		serveErr := <-result
+		store.Close()
+		log.Info("server shutdown complete")
+
+		if shutdownErr != nil {
+			return shutdownErr
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			return serveErr
 		}
 		return nil
 	}
