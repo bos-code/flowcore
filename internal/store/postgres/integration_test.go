@@ -475,17 +475,21 @@ func TestDB002_PoolConfigAndApplicationName(t *testing.T) {
 func TestDB003_MissingDatabaseClassifiedAndRedacted(t *testing.T) {
 	adminURL := requireIntegrationEnv(t)
 
-	const secretPass = "super_secret_db003_pw"
 	missingDB := fmt.Sprintf("flowcore_missing_db_%d", time.Now().UnixNano())
 	u, err := url.Parse(adminURL)
 	if err != nil {
 		t.Fatalf("parse adminURL: %v", err)
 	}
-	user := "flowcore"
-	if u.User != nil && u.User.Username() != "" {
-		user = u.User.Username()
+	secrets := []string{missingDB}
+	if u.User != nil {
+		if user := u.User.Username(); user != "" {
+			secrets = append(secrets, user)
+		}
+		if pass, ok := u.User.Password(); ok && pass != "" {
+			secrets = append(secrets, pass)
+		}
 	}
-	badDSN := withUserInURL(t, withDatabaseInURL(t, adminURL, missingDB), user, secretPass)
+	badDSN := withDatabaseInURL(t, adminURL, missingDB)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -510,7 +514,7 @@ func TestDB003_MissingDatabaseClassifiedAndRedacted(t *testing.T) {
 		t.Fatal("expected missing database 3D000 not to be retryable")
 	}
 	rendered := fmt.Sprintf("%v | %+v", err, err)
-	for _, secret := range []string{secretPass, missingDB} {
+	for _, secret := range secrets {
 		if strings.Contains(rendered, secret) {
 			t.Fatalf("error leaked %q: %s", secret, rendered)
 		}
