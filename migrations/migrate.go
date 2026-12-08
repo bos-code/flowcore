@@ -27,6 +27,34 @@ type migration struct {
 	sql     string
 }
 
+// ExpectedMigration describes an embedded schema migration and its SHA-256 digest.
+type ExpectedMigration struct {
+	Version  int
+	Name     string
+	Checksum string
+}
+
+// Expected returns the ordered embedded schema migrations and their SHA-256 checksums.
+func Expected() ([]ExpectedMigration, error) {
+	all, err := load(source)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ExpectedMigration, len(all))
+	for i, m := range all {
+		out[i] = ExpectedMigration{
+			Version:  m.version,
+			Name:     m.name,
+			Checksum: migrationChecksum(m.sql),
+		}
+	}
+	return out, nil
+}
+
+func migrationChecksum(sql string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(sql)))
+}
+
 func load(src fs.FS) ([]migration, error) {
 	entries, err := fs.ReadDir(src, ".")
 	if err != nil {
@@ -115,7 +143,7 @@ CREATE TABLE IF NOT EXISTS flowcore.schema_migrations (
 CREATE TEMP TABLE flowcore_expected(version integer PRIMARY KEY, name text, checksum text) ON COMMIT DROP;
 `)
 	for _, m := range all {
-		fmt.Fprintf(&b, "INSERT INTO pg_temp.flowcore_expected VALUES (%d, '%s', '%x');\n", m.version, m.name, sha256.Sum256([]byte(m.sql)))
+		fmt.Fprintf(&b, "INSERT INTO pg_temp.flowcore_expected VALUES (%d, '%s', '%s');\n", m.version, m.name, migrationChecksum(m.sql))
 	}
 	b.WriteString(`DO $ledger$
 BEGIN
