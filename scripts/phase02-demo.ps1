@@ -294,6 +294,7 @@ function Wait-Health {
         [string]$Path,
         [int]$ExpectedCode,
         [string]$ExpectedStatus,
+        [string]$ExpectedReason = "",
         [int]$TimeoutSeconds,
         $ServerInfo,
         [string]$LogPath
@@ -302,7 +303,8 @@ function Wait-Health {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $lastCode = 0
     $lastBody = ""
-    $pattern = '"status"\s*:\s*"' + [regex]::Escape($ExpectedStatus) + '"'
+    $statusPattern = '"status"\s*:\s*"' + [regex]::Escape($ExpectedStatus) + '"'
+    $reasonPattern = '"reason"\s*:\s*"' + [regex]::Escape($ExpectedReason) + '"'
 
     while ((Get-Date) -lt $deadline) {
         if ($null -ne $ServerInfo -and -not [FlowCoreDemoProcess]::IsAlive($ServerInfo)) {
@@ -312,7 +314,7 @@ function Wait-Health {
         $res = Invoke-HealthGet -Url $url
         $lastCode = $res.StatusCode
         $lastBody = $res.Body
-        if ($lastCode -eq $ExpectedCode -and ($lastBody -match $pattern)) {
+        if ($lastCode -eq $ExpectedCode -and ($lastBody -match $statusPattern) -and ([string]::IsNullOrEmpty($ExpectedReason) -or ($lastBody -match $reasonPattern))) {
             Write-Host "  $Path -> HTTP $lastCode $lastBody"
             return
         }
@@ -320,7 +322,7 @@ function Wait-Health {
     }
 
     if (Test-Path $LogPath) { Get-Content $LogPath | Write-Host }
-    throw "Timed out waiting for $Path == HTTP $ExpectedCode ($ExpectedStatus); last was HTTP $lastCode $lastBody"
+    throw "Timed out waiting for $Path == HTTP $ExpectedCode ($ExpectedStatus/$ExpectedReason); last was HTTP $lastCode $lastBody"
 }
 
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) "flowcore-demo-$PID-$(Get-Random)"
@@ -350,7 +352,7 @@ try {
     Write-Host "[3/7] Starting flowcore BEFORE migrations..."
     $serverInfo = [FlowCoreDemoProcess]::Start($flowcoreExe, $logFile)
     Wait-Health -Path "/health/live" -ExpectedCode 200 -ExpectedStatus "alive" -TimeoutSeconds 15 -ServerInfo $serverInfo -LogPath $logFile
-    Wait-Health -Path "/health/ready" -ExpectedCode 503 -ExpectedStatus "schema_missing" -TimeoutSeconds 15 -ServerInfo $serverInfo -LogPath $logFile
+    Wait-Health -Path "/health/ready" -ExpectedCode 503 -ExpectedStatus "not_ready" -ExpectedReason "schema_missing" -TimeoutSeconds 15 -ServerInfo $serverInfo -LogPath $logFile
 
     Write-Host "[4/7] Running cmd/migrate and verifying automatic readiness transition..."
     & $migrateExe
@@ -360,7 +362,7 @@ try {
     Write-Host "[5/7] Stopping PostgreSQL to simulate database outage..."
     & docker compose stop postgres
     if ($LASTEXITCODE -ne 0) { throw "docker compose stop postgres failed." }
-    Wait-Health -Path "/health/ready" -ExpectedCode 503 -ExpectedStatus "database_unavailable" -TimeoutSeconds 20 -ServerInfo $serverInfo -LogPath $logFile
+    Wait-Health -Path "/health/ready" -ExpectedCode 503 -ExpectedStatus "not_ready" -ExpectedReason "database_unavailable" -TimeoutSeconds 20 -ServerInfo $serverInfo -LogPath $logFile
     Wait-Health -Path "/health/live" -ExpectedCode 200 -ExpectedStatus "alive" -TimeoutSeconds 10 -ServerInfo $serverInfo -LogPath $logFile
 
     Write-Host "[6/7] Restarting PostgreSQL and verifying automatic readiness recovery..."

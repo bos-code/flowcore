@@ -79,7 +79,8 @@ wait_for_health() {
   local path="$1"
   local expected_code="$2"
   local expected_status="$3"
-  local timeout_secs="$4"
+  local expected_reason="$4"
+  local timeout_secs="$5"
   local url="http://${FLOWCORE_LISTEN_ADDR}${path}"
   local body_file="$WORK_DIR/health_body.json"
   local deadline=$((SECONDS + timeout_secs))
@@ -95,14 +96,16 @@ wait_for_health() {
     last_code="$(http_get "$url" "$body_file")"
     last_body="$(cat "$body_file" 2>/dev/null || true)"
     if [ "$last_code" = "$expected_code" ] && printf '%s' "$last_body" | grep -Eq "\"status\"[[:space:]]*:[[:space:]]*\"${expected_status}\""; then
-      printf 'PASS %s -> HTTP %s %s\n' "$path" "$last_code" "$last_body"
-      return 0
+      if [ -z "$expected_reason" ] || printf '%s' "$last_body" | grep -Eq "\"reason\"[[:space:]]*:[[:space:]]*\"${expected_reason}\""; then
+        printf 'PASS %s -> HTTP %s %s\n' "$path" "$last_code" "$last_body"
+        return 0
+      fi
     fi
     sleep 0.5
   done
 
-  printf 'FAIL: timed out waiting for %s == HTTP %s (%s); last was HTTP %s %s\n' \
-    "$path" "$expected_code" "$expected_status" "$last_code" "$last_body" >&2
+  printf 'FAIL: timed out waiting for %s == HTTP %s (%s/%s); last was HTTP %s %s\n' \
+    "$path" "$expected_code" "$expected_status" "$expected_reason" "$last_code" "$last_body" >&2
   cat "$WORK_DIR/flowcore.log" >&2 || true
   return 1
 }
@@ -154,22 +157,22 @@ printf '==> Starting flowcore against unmigrated DB (postgres://flowcore:***@127
 "$WORK_DIR/flowcore" >"$WORK_DIR/flowcore.log" 2>&1 &
 SERVER_PID=$!
 
-wait_for_health /health/live 200 alive 15
-wait_for_health /health/ready 503 schema_missing 15
+wait_for_health /health/live 200 alive "" 15
+wait_for_health /health/ready 503 not_ready schema_missing 15
 
 printf '==> Applying migrations\n'
 "$WORK_DIR/migrate"
-wait_for_health /health/ready 200 ready 15
+wait_for_health /health/ready 200 ready "" 15
 
 printf '==> Simulating PostgreSQL outage\n'
 docker compose stop postgres
-wait_for_health /health/ready 503 database_unavailable 20
-wait_for_health /health/live 200 alive 10
+wait_for_health /health/ready 503 not_ready database_unavailable 20
+wait_for_health /health/live 200 alive "" 10
 
 printf '==> Restarting PostgreSQL and verifying recovery\n'
 docker compose start postgres
 wait_for_pg_isready flowcore_demo
-wait_for_health /health/ready 200 ready 25
+wait_for_health /health/ready 200 ready "" 25
 
 printf '==> Sending SIGINT for graceful shutdown\n'
 kill -INT "$SERVER_PID"
