@@ -528,7 +528,7 @@ try {
 
     Write-Host "[7/22] Verifying GET /v1/jobs/{id} summary counts and unknown UUID 404..."
     Assert-JobSummary -JobId $jobId
-    $unknownRes = Invoke-HttpJson -Method "GET" -Url "http://${listenAddr}/v1/jobs/00000000-0000-0000-0000-000000000000"
+    $unknownRes = Invoke-HttpJson -Method "GET" -Url "http://${listenAddr}/v1/jobs/ffffffff-ffff-ffff-ffff-ffffffffffff"
     Assert-IntEqual $unknownRes.StatusCode 404 "GET /v1/jobs/unknown-uuid HTTP status"
 
     Write-Host "[8/22] Iterating GET /v1/jobs/{id}/tasks?limit=200 via cursor pagination..."

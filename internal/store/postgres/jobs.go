@@ -69,14 +69,57 @@ const (
 		GROUP BY j.id, j.idempotency_key, j.created_at
 	`
 
-	listJobTasksSQL = `
+	// Keyset-paginated task listing uses tasks_job_status_idx(job_id, status, id)
+	// directly so UUIDv7 sequential inserts across many jobs never degenerate into
+	// an O(total_table_rows) scan of tasks_pkey.
+	listJobTasksFilteredNoCursorSQL = `
 		SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at
 		FROM flowcore.tasks
-		WHERE job_id = $1
-		  AND ($2::text IS NULL OR status = $2)
-		  AND ($3::uuid IS NULL OR id > $3)
+		WHERE job_id = $1 AND status = $2
+		ORDER BY id ASC
+		LIMIT $3
+	`
+
+	listJobTasksFilteredCursorSQL = `
+		SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at
+		FROM flowcore.tasks
+		WHERE job_id = $1 AND status = $2 AND id > $3
 		ORDER BY id ASC
 		LIMIT $4
+	`
+
+	listJobTasksUnfilteredNoCursorSQL = `
+		SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at
+		FROM (
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'queued' ORDER BY id ASC LIMIT $2)
+			UNION ALL
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'running' ORDER BY id ASC LIMIT $2)
+			UNION ALL
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'retry_wait' ORDER BY id ASC LIMIT $2)
+			UNION ALL
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'succeeded' ORDER BY id ASC LIMIT $2)
+			UNION ALL
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'failed' ORDER BY id ASC LIMIT $2)
+		) AS job_tasks
+		ORDER BY id ASC
+		LIMIT $2
+	`
+
+	listJobTasksUnfilteredCursorSQL = `
+		SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at
+		FROM (
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'queued' AND id > $2 ORDER BY id ASC LIMIT $3)
+			UNION ALL
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'running' AND id > $2 ORDER BY id ASC LIMIT $3)
+			UNION ALL
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'retry_wait' AND id > $2 ORDER BY id ASC LIMIT $3)
+			UNION ALL
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'succeeded' AND id > $2 ORDER BY id ASC LIMIT $3)
+			UNION ALL
+			(SELECT id, job_id, task_type, status, attempt_count, max_attempts, next_run_at, finished_at, created_at FROM flowcore.tasks WHERE job_id = $1 AND status = 'failed' AND id > $2 ORDER BY id ASC LIMIT $3)
+		) AS job_tasks
+		ORDER BY id ASC
+		LIMIT $3
 	`
 
 	jobExistsSQL = `SELECT EXISTS (SELECT 1 FROM flowcore.jobs WHERE id = $1)`
@@ -260,16 +303,22 @@ func (s *Store) ListJobTasks(ctx context.Context, query domain.TaskListQuery) (d
 	qCtx, cancel := s.WithQueryTimeout(ctx)
 	defer cancel()
 
-	var statusParam pgtype.Text
-	if query.Status != nil {
-		statusParam = pgtype.Text{String: string(*query.Status), Valid: true}
+	jobIDPG := uuidToPG(query.JobID)
+	fetchLimit := query.Limit + 1
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	switch {
+	case query.Status != nil && query.Cursor != nil:
+		rows, err = s.pool.Query(qCtx, listJobTasksFilteredCursorSQL, jobIDPG, string(*query.Status), uuidToPG(*query.Cursor), fetchLimit)
+	case query.Status != nil:
+		rows, err = s.pool.Query(qCtx, listJobTasksFilteredNoCursorSQL, jobIDPG, string(*query.Status), fetchLimit)
+	case query.Cursor != nil:
+		rows, err = s.pool.Query(qCtx, listJobTasksUnfilteredCursorSQL, jobIDPG, uuidToPG(*query.Cursor), fetchLimit)
+	default:
+		rows, err = s.pool.Query(qCtx, listJobTasksUnfilteredNoCursorSQL, jobIDPG, fetchLimit)
 	}
-	var cursorParam pgtype.UUID
-	if query.Cursor != nil {
-		cursorParam = uuidToPG(*query.Cursor)
-	}
-
-	rows, err := s.pool.Query(qCtx, listJobTasksSQL, uuidToPG(query.JobID), statusParam, cursorParam, query.Limit+1)
 	if err != nil {
 		if s.closed.Load() {
 			return domain.TasksPage{}, NewError("list_job_tasks", ReasonShuttingDown, "", false, ErrShuttingDown)

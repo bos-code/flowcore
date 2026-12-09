@@ -329,7 +329,7 @@ assert_eq "$(psql_scalar "SELECT count(*) FROM flowcore.tasks WHERE job_id = '${
 
 printf '[7/22] Verifying GET /v1/jobs/{id} summary counts and unknown UUID 404...\n'
 verify_job_summary "$JOB_ID" "$WORK_DIR/job1_get.json"
-UNKNOWN_CODE="$(http_get "http://${FLOWCORE_LISTEN_ADDR}/v1/jobs/00000000-0000-0000-0000-000000000000" "$WORK_DIR/job_unknown.json")"
+UNKNOWN_CODE="$(http_get "http://${FLOWCORE_LISTEN_ADDR}/v1/jobs/ffffffff-ffff-ffff-ffff-ffffffffffff" "$WORK_DIR/job_unknown.json")"
 assert_eq "$UNKNOWN_CODE" "404" "GET /v1/jobs/unknown-uuid HTTP status"
 
 printf '[8/22] Iterating GET /v1/jobs/{id}/tasks?limit=200 via cursor pagination...\n'
