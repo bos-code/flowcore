@@ -2,7 +2,7 @@
 
 ## Driver and connection pool (`pgx/v5` + `pgxpool`)
 
-Phase 02 adds `github.com/jackc/pgx/v5` (`v5.13.0`) and `github.com/jackc/puddle/v2` (`v2.2.3`) to `go.mod`. Runtime database connectivity is encapsulated in `internal/store/postgres` (`Store`), which owns a single bounded `*pgxpool.Pool` with `RuntimeParams["application_name"] = "flowcore"`.
+FlowCore uses `github.com/jackc/pgx/v5` (`v5.13.0`) and `github.com/jackc/puddle/v2` (`v2.2.3`) in `internal/store/postgres` (`Store`), which owns a single bounded `*pgxpool.Pool` with `RuntimeParams["application_name"] = "flowcore"`.
 
 ### Pool construction vs live connectivity (Option B startup)
 
@@ -25,6 +25,86 @@ All 9 database environment variables are parsed fail-fast by `config.LoadDatabas
 | `FLOWCORE_DB_HEALTH_CHECK_PERIOD` | `30s` | `> 0` and `<= 1h` (`MaxDBHealthCheckPeriod`) | Background idle-connection validation interval in `pgxpool` |
 
 `Store.WithQueryTimeout(ctx)` and `Store.WithHealthTimeout(ctx)` always respect any **shorter** caller deadline already on `ctx` and tighten longer or unbounded contexts to the configured ceiling.
+
+---
+
+## Phase 03 Job & Task Persistence Queries (`internal/store/postgres/jobs.go`)
+
+All Phase 03 runtime queries execute through parameterized SQL (`$N`) over `*pgxpool.Pool` inside `WithQueryTimeout(ctx)` and never execute `CREATE`, `ALTER`, or `DROP` DDL.
+
+### 1. Transactional Job Creation & Idempotency (`CreateJob`)
+
+`Store.CreateJob(ctx, sub)` opens a `READ COMMITTED` transaction (`s.pool.BeginTx`) and runs `createJobInTx`:
+
+1. **Idempotent insert attempt (`insertJobSQL`)**:
+   ```sql
+   INSERT INTO flowcore.jobs (id, idempotency_key, request_hash)
+   VALUES ($1, $2, $3)
+   ON CONFLICT (idempotency_key) DO NOTHING
+   RETURNING id, created_at
+   ```
+   - **Win path**: if `RETURNING` yields a row, `batchInsertTasksSQL` inserts all tasks in a single round-trip via `unnest`:
+     ```sql
+     INSERT INTO flowcore.tasks (id, job_id, task_type, payload, max_attempts)
+     SELECT t.id, $2, t.task_type, t.payload::jsonb, t.max_attempts
+     FROM unnest($1::uuid[], $3::text[], $4::text[], $5::int4[])
+          AS t(id, task_type, payload, max_attempts)
+     ```
+     and commits the transaction (`tx.Commit`) before returning `AcceptedJob{Deduplicated: false, Status: "queued"}`. Any task batch failure (e.g., `23505`, `23514`, `22P02`) or mid-transaction outage/cancellation rolls back both `flowcore.jobs` and `flowcore.tasks`.
+   - **Conflict / replay path (`pgx.ErrNoRows`)**: under PostgreSQL `READ COMMITTED`, `ON CONFLICT DO NOTHING` waits for any concurrent transaction inserting the same `idempotency_key` to commit or roll back. Once `ErrNoRows` returns, the existing row is guaranteed committed and visible:
+     - `selectJobByIdempotencyKeySQL` loads `(id, request_hash, created_at)`. (In the rare race where a concurrent loser rolled back or row visibility changed, `errRetryConcurrentIdempotency` triggers one bounded retry).
+     - `bytes.Equal(existingHash, sub.RequestHash[:])` compares the 32-byte SHA-256 request fingerprints. Mismatch returns `ErrIdempotencyConflict` (`409 Conflict`).
+     - Match runs `selectTaskCountsByJobSQL`, rolls back the read-only tx cleanly, and returns `AcceptedJob{Deduplicated: true}` with derived job status and task count.
+
+### 2. Consistent Snapshot Job Progress (`GetJobProgress`)
+
+`Store.GetJobProgress(ctx, jobID)` executes a single read query (`selectJobProgressSQL`):
+
+```sql
+SELECT
+    j.id,
+    j.idempotency_key,
+    j.created_at,
+    COUNT(t.id)::bigint AS total_tasks,
+    COUNT(*) FILTER (WHERE t.status = 'queued')::bigint AS queued_tasks,
+    COUNT(*) FILTER (WHERE t.status = 'running')::bigint AS running_tasks,
+    COUNT(*) FILTER (WHERE t.status = 'retry_wait')::bigint AS retry_wait_tasks,
+    COUNT(*) FILTER (WHERE t.status = 'succeeded')::bigint AS succeeded_tasks,
+    COUNT(*) FILTER (WHERE t.status = 'failed')::bigint AS failed_tasks
+FROM flowcore.jobs j
+LEFT JOIN flowcore.tasks t ON t.job_id = j.id
+WHERE j.id = $1
+GROUP BY j.id, j.idempotency_key, j.created_at
+```
+
+- Single PostgreSQL statement snapshot guarantees `total_tasks == queued + running + retry_wait + succeeded + failed`.
+- Missing job returns `ErrJobNotFound` (`404 Not Found`); zero UUID is rejected pre-query with `domain.ValidationError` (`invalid_job_id`, `400 Bad Request`).
+
+### 3. Index-Backed Keyset Pagination (`ListJobTasks`)
+
+`flowcore.tasks` (`migrations/0001_execution.sql`) has `PRIMARY KEY (id)` (`tasks_pkey`) and `CREATE INDEX tasks_job_status_idx ON flowcore.tasks(job_id, status, id)`.
+
+- **Why 5-branch `UNION ALL` instead of `WHERE job_id = $1 AND ($2::text IS NULL OR status = $2) ORDER BY id ASC`**:
+  With sequential RFC 9562 UUIDv7 IDs across many jobs, an unfiltered `WHERE job_id = $1 ORDER BY id ASC LIMIT $2` tempts PostgreSQL to scan `tasks_pkey` (`id` order) looking for `job_id = $1`, causing `O(total_table_rows)` scans (`180.5 ms/op` observed in initial benchmarking; see [defects](DEFECTS.md) `P3-001` and [ADR-031](DECISIONS.md#adr-031-explicit-5-status-union-all-merge-append-keyset-pagination-over-tasks_job_status_idx)).
+- **Implemented 4-query split in `internal/store/postgres/jobs.go`**:
+  - **Status-filtered** (`listJobTasksFilteredNoCursorSQL`, `listJobTasksFilteredCursorSQL`): direct `Index Scan` on `tasks_job_status_idx` (`WHERE job_id = $1 AND status = $2 [AND id > $3] ORDER BY id ASC LIMIT $N`).
+  - **Unfiltered** (`listJobTasksUnfilteredNoCursorSQL`, `listJobTasksUnfilteredCursorSQL`): 5-way `UNION ALL` over the 5 valid statuses (`queued`, `running`, `retry_wait`, `succeeded`, `failed`), each capped at `LIMIT $fetchLimit` (`limit + 1`), merged by `Merge Append` (`ORDER BY id ASC LIMIT $fetchLimit`).
+- **Lookahead + existence disambiguation**: fetches `limit + 1` rows; if `len(items) > limit`, sets `has_more = true` and `next_cursor = pageItems[limit-1].ID`. If `len(items) == 0`, runs `jobExistsSQL` (`SELECT EXISTS (SELECT 1 FROM flowcore.jobs WHERE id = $1)`) so nonexistent jobs return `ErrJobNotFound` (`404`) while existing jobs with empty filters return `200` with `tasks: []`.
+- **Omitted columns**: `payload` and `lease_token` are never selected by `ListJobTasks`.
+
+### Measured PostgreSQL 18.6 `EXPLAIN (ANALYZE, BUFFERS)` Findings
+
+Captured from `TestPhase03_ExplainAnalyzeQueryPlans` (`internal/store/postgres/jobs_integration_test.go`, PG `18.6` `windows/amd64`):
+
+| Query | Plan Structure | Measured Execution & Buffers |
+|---|---|---|
+| `CreateJob_unnest_1000` | `Insert on flowcore.tasks` <- `Function Scan on t` (`1,000` rows in `6.703 ms`) + `tasks_job_id_fkey` trigger (`30.791 ms`) | `93.165 ms`, `shared hit=7142 dirtied=37 written=37` |
+| `GetJobProgress_1000` | `HashAggregate` <- `Nested Loop Left Join` | `2.680 ms`, `shared hit=59` |
+| `ListJobTasks_unfiltered_page1` | `Merge Append` (`LIMIT 201`) across 5 `tasks_job_status_idx` branches | `1.464 ms`, `shared hit=38` (`1.071 ms`, `shared hit=219` on 50-job / 50,000-row table) |
+| `ListJobTasks_unfiltered_page2_cursor` | `Merge Append` (`LIMIT 201`, `id > cursor`) | `0.513 ms`, `shared hit=15` |
+| `ListJobTasks_filtered_queued_cursor` | `Index Scan` on `tasks_job_status_idx` | `0.302 ms`, `shared hit=7` |
+
+---
 
 ## Runtime schema, privilege, and ledger verification (`internal/store/postgres/schema.go`)
 
@@ -51,6 +131,7 @@ All 9 database environment variables are parsed fail-fast by `config.LoadDatabas
 
 | Source / SQLSTATE | `Reason` | Sentinel (`errors.Is`) | `IsRetryable` | Notes |
 |---|---|---|---|---|
+| `ErrIdempotencyConflict`, `ErrJobNotFound`, `domain.ErrValidation` | `""` *(application)* | Preserved directly | `false` | Returned directly without wrapping as readiness failures |
 | `ErrShuttingDown`, `puddle.ErrClosedPool` | `shutting_down` | `ErrShuttingDown` | `false` | Pool closed or shutdown initiated |
 | `42501`, `28000`, `28P01` | `database_permission_denied` | `ErrPermissionDenied` | `false` | Insufficient privileges or invalid auth |
 | `3F000`, `42P01`, `42703` | `schema_missing` | `ErrSchemaMissing` | `false` | Missing schema, table, or column |
@@ -61,7 +142,8 @@ All 9 database environment variables are parsed fail-fast by `config.LoadDatabas
 | Transient transport (`io.EOF`, `ErrUnexpectedEOF`, `net.ErrClosed`, `pgconn.ErrConnClosed`, `ECONNREFUSED`, `ECONNRESET`, `ECONNABORTED`, `EPIPE`, `ENETUNREACH`, `EHOSTUNREACH`, non-timeout `*net.OpError`/`*net.DNSError`) | `database_unavailable` | `ErrDatabaseUnavailable` | `true` | Network/socket drop |
 | `context.Canceled` | `database_unavailable` | `ErrDatabaseUnavailable` | `false` | Caller canceled |
 | `40001`, `40P01` | `""` *(non-readiness)* | `nil` | `true` | Serialization failure / deadlock (query retryable) |
-| Other SQLSTATE (e.g. `23505`, `23503`, `23514`) | `""` *(non-readiness)* | `nil` | `false` | Application constraint violation (`*pgconn.PgError` preserved for `errors.As`) |
+| `23514`, `22P02` (in `classifyCreateJobError`) | `""` *(validation)* | `domain.ErrValidation` | `false` | Sanitized `constraint_violation` without echoing payload |
+| Other SQLSTATE (e.g. `23505`, `23503`) | `""` *(non-readiness)* | `nil` | `false` | Application constraint violation (`*pgconn.PgError` preserved for `errors.As`) |
 
 Note: in HTTP `/health/ready`, `sanitizeReadinessReason` maps any error whose `ReasonOf(err)` is empty or outside the 6 readiness reasons to `database_unavailable`.
 
@@ -94,5 +176,5 @@ The Phase 01 foundation creates the `flowcore` schema and execution tables in Po
 
 ## Verified vs unimplemented scope
 
-- **Verified (Phase 01 + Phase 02)**: Schema DDL, indexes, constraints, transactional migrations, advisory-lock serialization, `pgxpool` bounded connectivity, Option B startup, runtime schema/table/privilege/checksum verification, SQLSTATE classification, secret redaction, `/health/live` & `/health/ready`, outage & restart recovery, and ordered shutdown.
-- **Unimplemented (deferred to Phase 03+)**: `internal/engine`, `SKIP LOCKED` task claiming, lease heartbeats and expiry sweepers, job submission/status HTTP APIs (`/v1/jobs`), and worker execution.
+- **Verified (Phase 01–03)**: Schema DDL, indexes, constraints, transactional migrations, advisory-lock serialization, `pgxpool` bounded connectivity, Option B startup, runtime schema/table/privilege/checksum verification, SQLSTATE classification, secret redaction, `/health/live` & `/health/ready`, `CreateJob` transactional + `unnest` persistence & idempotency, `GetJobProgress`, `ListJobTasks` keyset pagination, outage & restart recovery, and ordered shutdown.
+- **Unimplemented (deferred to Phase 04+)**: `internal/engine`, `SKIP LOCKED` task claiming, lease heartbeats and expiry sweepers, worker complete/fail endpoints, and `cmd/worker` execution.

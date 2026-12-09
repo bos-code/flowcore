@@ -62,3 +62,5 @@ jobs:
         run: bash scripts/postgres-integration.sh
       - name: Phase 02 PostgreSQL integration and recovery
         run: bash scripts/phase02-ci-integration.sh
+      - name: Phase 03 durable job integration and acceptance
+        run: bash scripts/phase03-ci-integration.sh
