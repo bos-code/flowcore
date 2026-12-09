@@ -97,16 +97,14 @@ func classifyStoreError(err error) classifiedError {
 		}
 	}
 
-	// Note: when integrating wt/p3-store, also match postgres.ErrIdempotencyConflict
-	// and postgres.ErrJobNotFound here.
-	if errors.Is(err, ErrConflict) {
+	if errors.Is(err, ErrConflict) || errors.Is(err, postgres.ErrIdempotencyConflict) {
 		return classifiedError{
 			statusCode: http.StatusConflict,
 			code:       "idempotency_conflict",
 			message:    "idempotency key was already used with a different job specification",
 		}
 	}
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, postgres.ErrJobNotFound) {
 		return classifiedError{
 			statusCode: http.StatusNotFound,
 			code:       "job_not_found",
