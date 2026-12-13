@@ -70,7 +70,7 @@ jobs:
         run: bash scripts/phase04-m01.sh
       - name: Upload M01 reconciliation reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: phase04-m01-reconciliation
           path: ${{ runner.temp }}/m01-reports
