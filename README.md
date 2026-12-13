@@ -4,7 +4,7 @@ Self-hostable durable background job and workflow execution infrastructure, buil
 
 [![CI](https://github.com/bos-code/flowcore/actions/workflows/ci.yml/badge.svg)](https://github.com/bos-code/flowcore/actions/workflows/ci.yml)
 
-**Status: early development (Phase 03 — Durable job management).** This repository implements the repository scaffold (Phase 00, `main` @ `c58193e`), PostgreSQL schema and transactional migration foundation (Phase 01, PR #26 @ `665d1fa`), bounded `pgxpool` connectivity, readiness probing, and graceful shutdown (Phase 02, PR #27 @ `4f84797`), and durable job submission, canonical idempotency, progress querying, and cursor-paginated task listing (Phase 03, `feat/durable-job-management`, stacked on PR #27). **No worker task claiming (`SKIP LOCKED`), execution handlers, worker processes (`cmd/worker`), bounded retries, lease heartbeats, or lease-expiry recovery are implemented yet (deferred to Phase 04+).**
+**Status: early development.** Phases 00–03 are merged on `main` (scaffold, PostgreSQL schema and migrations, connectivity and readiness, durable job submission with idempotency, progress and task pagination). **No worker execution is implemented yet**: task claiming, leases, heartbeats, retries, lease recovery and worker processes are Phase 04 ([spec](docs/phases/PHASE_04.md)). Current CI and merge state: [docs/STATUS.md](docs/STATUS.md).
 
 ## Why FlowCore?
 
@@ -27,7 +27,7 @@ The server coordinates work and durably persists jobs and queued tasks; future w
 
 ## Quick start (Phase 03)
 
-Requirements: Go `1.27.4` (matching `go.mod`), Docker Compose (for `postgres:18.7`) or native PostgreSQL 18, and `psql` on `PATH` (for `cmd/migrate`).
+Requirements: Go `1.27.5` (matching `go.mod`), Docker Compose (for `postgres:18.7`) or native PostgreSQL 18, and `psql` on `PATH` (for `cmd/migrate`).
 
 1. **Configure local environment** (never commit `.env` or real secrets):
 

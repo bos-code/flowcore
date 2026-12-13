@@ -1,6 +1,6 @@
 # Development
 
-Use Git, Go `1.27.4` (matching `go.mod` and CI), and Docker Compose (`postgres:18.7`) or native PostgreSQL 18 (with `psql` on `PATH`). Phase 02 uses `github.com/jackc/pgx/v5` (`v5.13.0`) and `github.com/jackc/puddle/v2` (`v2.2.3`).
+Use Git, Go `1.27.5` (matching `go.mod` and CI), and Docker Compose (`postgres:18.7`) or native PostgreSQL 18 (with `psql` on `PATH`). Integration tests require PostgreSQL 18 or newer (`TEST-001`). Phase 02 uses `github.com/jackc/pgx/v5` (`v5.13.0`) and `github.com/jackc/puddle/v2` (`v2.2.3`).
 
 ## Standard checks (no database required)
 
@@ -16,7 +16,7 @@ On Linux/macOS (and in CI on `ubuntu-latest`), also run:
 
 ```sh
 go test -race ./...
-go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 `Makefile` targets (`fmt`, `lint`, `test`, `build`, `dev`) wrap the core commands (`make fmt` runs `gofmt -w .`). Never commit `.env` or real credentials.
