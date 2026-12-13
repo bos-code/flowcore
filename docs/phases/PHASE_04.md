@@ -1,6 +1,6 @@
 # Phase 04 — Worker Execution Engine (specification, DRAFT)
 
-> Status: **APPROVED PLAN — in progress.** Stage 0 merged (#29, `b3a5e2e`); P1 merged (#30, `1d2fac8`); P2 merged (#31, `1e58973`); P3 in review. Written 2026-12-13 against `main` @ `cb4eec7`; owner approved the Go 1.27.5 move (Stage 0) and delegated decisions D2–D9 to the recommendations recorded in §15 (2026-12-13).
+> Status: **APPROVED PLAN — in progress.** Stage 0 merged (#29, `b3a5e2e`); P1 merged (#30, `1d2fac8`); P2 merged (#31, `1e58973`); P3 merged (#32, `ed436cc`); P4 in review. Written 2026-12-13 against `main` @ `cb4eec7`; owner approved the Go 1.27.5 move (Stage 0) and delegated decisions D2–D9 to the recommendations recorded in §15 (2026-12-13).
 > Only what `docs/STATUS.md` lists as merged has been built; nothing has been measured yet. Every number marked *target* is a proposal, not a result.
 > This file is the source of truth for Phase 04. Change it in a PR before changing behaviour it specifies.
 
@@ -74,7 +74,7 @@ Reasons: keeps DB credentials and connection count on the server only (MaxConns 
 | `internal/domain` | `Lease`, `ClaimedTask`, `AttemptOutcome`, `AttemptRecord`, `RetryPolicy`, backoff calc (pure, injectable RNG), validation of worker inputs | changed |
 | `internal/config/execution.go` | `ExecutionConfig`: lease duration, heartbeat interval, backoff base/cap, sweeper interval/batch, claim batch max, result/error byte caps; fail-fast bounds like `LimitsConfig` | new |
 | `internal/store/postgres/execution.go` | `ClaimTasks`, `HeartbeatTask`, `CompleteTask`, `FailTask`, `RecoverExpiredLeases`, `ListTaskAttempts` | new |
-| `internal/engine` | Sweeper loop (ticker, jitter, shutdown-aware), retry policy application, readiness composition hook (TECHNICAL_DEBT #5) | new |
+| `internal/engine` | Sweeper loop (ticker, jitter, shutdown-aware), retry policy application; no readiness hook in Phase 04 (TECHNICAL_DEBT #5 stays open, see §6.6) | new |
 | `internal/api/workers.go` | Worker endpoints (§5), error mapping | new |
 | `sdk/go/flowcore` (same module, ADR-001) | HTTP client, `Worker`, handler registry, heartbeat loop, graceful drain | new |
 | `cmd/worker` | Binary wiring the SDK with synthetic handlers for tests/demos only | new |

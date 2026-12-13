@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 04 P4 — Lease sweeper (`feat/phase04-engine-sweeper`)
+
+- Added `internal/engine`: a sweeper that calls `SweepExpiredLeases` every `FLOWCORE_SWEEP_INTERVAL` (±20% jitter) in batches of `FLOWCORE_SWEEP_BATCH`, repeating within a tick while batches come back full. A sweep error is logged by reason only and retried on the next tick.
+- `cmd/flowcore` starts the sweeper after it listens. Shutdown order: HTTP drains, the sweeper stops, then the store closes. An in-flight sweep is cancelled and rolls back; the next sweep recovers those leases.
+- Unit tests with a fake store, integration tests for the loop and for two servers sweeping the same leases at once (each task recovered once), and a shutdown-order test.
+
 ### Phase 04 P3 — Worker HTTP API (`feat/phase04-worker-api`)
 
 - Added `internal/api/workers.go`: `POST /v1/workers/claim`, `POST /v1/tasks/{task_id}/heartbeat|complete|fail`, `GET /v1/tasks/{task_id}/attempts`, behind a shared bearer token (`FLOWCORE_WORKER_TOKEN`, ADR-035). Routes are not registered without the token.

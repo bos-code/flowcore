@@ -221,4 +221,5 @@ Heartbeat, complete and fail look tasks up by primary key and attempts by `(task
 ## Verified vs unimplemented scope
 
 - **Verified (Phase 01–03)**: Schema DDL, indexes, constraints, transactional migrations, advisory-lock serialization, `pgxpool` bounded connectivity, Option B startup, runtime schema/table/privilege/checksum verification, SQLSTATE classification, secret redaction, `/health/live` & `/health/ready`, `CreateJob` transactional + `unnest` persistence & idempotency, `GetJobProgress`, `ListJobTasks` keyset pagination, outage & restart recovery, and ordered shutdown.
-- **Unimplemented (deferred to Phase 04+)**: `internal/engine`, `SKIP LOCKED` task claiming, lease heartbeats and expiry sweepers, worker complete/fail endpoints, and `cmd/worker` execution.
+- **Implemented in Phase 04 P2–P4**: `SKIP LOCKED` task claiming, lease heartbeats, complete/fail, the expiry sweeper (`internal/engine`) and the worker endpoints.
+- **Unimplemented (Phase 04 P5+)**: the Go SDK and `cmd/worker` execution.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/bos-code/flowcore/internal/api"
 	"github.com/bos-code/flowcore/internal/config"
+	"github.com/bos-code/flowcore/internal/engine"
 	"github.com/bos-code/flowcore/internal/store/postgres"
 )
 
@@ -23,6 +24,15 @@ type runOptions struct {
 	shutdownTimeout time.Duration
 	wrapHandler     func(http.Handler) http.Handler
 	onListening     func(addr string, store *postgres.Store)
+	// onShutdownStep, when set, is called with "http_stopped",
+	// "sweeper_stopped" and "store_closed" as each shutdown step finishes.
+	onShutdownStep func(step string)
+}
+
+func (o runOptions) step(name string) {
+	if o.onShutdownStep != nil {
+		o.onShutdownStep(name)
+	}
 }
 
 func main() {
@@ -110,6 +120,12 @@ func run(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		MaxHeaderBytes:    16 << 10,
 	}
 
+	// The sweeper has its own context so it keeps recovering leases while
+	// HTTP drains, and stops before the store closes (PHASE_04 §6.6).
+	sweeper := engine.NewSweeper(store, execCfg, nil, log)
+	sweeper.Start(context.Background())
+	defer sweeper.Stop()
+
 	result := make(chan error, 1)
 	go func() { result <- srv.Serve(listener) }()
 
@@ -120,6 +136,7 @@ func run(ctx context.Context, log *slog.Logger, opts runOptions) error {
 
 	select {
 	case err := <-result:
+		sweeper.Stop()
 		store.Close()
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
@@ -143,7 +160,11 @@ func run(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		}
 
 		serveErr := <-result
+		opts.step("http_stopped")
+		sweeper.Stop()
+		opts.step("sweeper_stopped")
 		store.Close()
+		opts.step("store_closed")
 		log.Info("server shutdown complete")
 
 		if shutdownErr != nil {
