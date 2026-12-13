@@ -55,12 +55,19 @@ else
   command -v docker >/dev/null 2>&1 || fail "docker is required (or set FLOWCORE_M01_EXISTING_DB=1)"
   docker compose version >/dev/null 2>&1 || fail "docker compose plugin is required"
   export COMPOSE_PROJECT_NAME="${FLOWCORE_M01_PROJECT:-flowcore-m01-${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-1}}"
-  export FLOWCORE_DB_PORT="${FLOWCORE_DB_PORT:-55434}"
+  # Port 0 lets Docker pick a free host port; a fixed port can collide with
+  # an ephemeral client port on a busy runner.
+  export FLOWCORE_DB_PORT="${FLOWCORE_DB_PORT:-0}"
   export FLOWCORE_DB_PASSWORD="${FLOWCORE_DB_PASSWORD:-flowcore_ci_synthetic_only}"
-  export FLOWCORE_DATABASE_URL="postgres://flowcore:${FLOWCORE_DB_PASSWORD}@127.0.0.1:${FLOWCORE_DB_PORT}/flowcore?sslmode=disable"
-  printf '==> Starting PostgreSQL (%s on 127.0.0.1:%s)\n' "$COMPOSE_PROJECT_NAME" "$FLOWCORE_DB_PORT"
   STARTED_COMPOSE=1
   docker compose up -d --wait --wait-timeout 90 postgres
+  mapped="$(docker compose port postgres 5432)" || fail "could not read the PostgreSQL host port"
+  db_port="${mapped##*:}"
+  case "$db_port" in
+    '' | *[!0-9]*) fail "unexpected PostgreSQL port mapping: ${mapped}" ;;
+  esac
+  export FLOWCORE_DATABASE_URL="postgres://flowcore:${FLOWCORE_DB_PASSWORD}@127.0.0.1:${db_port}/flowcore?sslmode=disable"
+  printf '==> PostgreSQL ready (%s on 127.0.0.1:%s)\n' "$COMPOSE_PROJECT_NAME" "$db_port"
 fi
 export LC_ALL=C
 
