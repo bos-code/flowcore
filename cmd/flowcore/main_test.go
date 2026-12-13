@@ -135,6 +135,7 @@ func TestRunOptionBStartupAndCleanShutdown(t *testing.T) {
 	t.Setenv("FLOWCORE_DB_HEALTH_TIMEOUT", "150ms")
 	t.Setenv("FLOWCORE_DB_QUERY_TIMEOUT", "1s")
 	t.Setenv("FLOWCORE_WORKER_TOKEN", "worker_tok_secret_0123456789abcdef")
+	t.Setenv("FLOWCORE_SWEEP_INTERVAL", "100ms")
 
 	var logs syncLogBuffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
@@ -217,6 +218,21 @@ func TestRunOptionBStartupAndCleanShutdown(t *testing.T) {
 		t.Fatal("store must remain open while server is running")
 	}
 
+	// The lease sweeper runs against the unreachable database, logs the
+	// failure by reason only, and keeps the server up.
+	sweepDeadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), "lease sweep failed") {
+		if time.Now().After(sweepDeadline) {
+			t.Fatalf("no sweep attempt logged\nlogs:\n%s", logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if resp, err := client.Get("http://" + info.addr + "/health/live"); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("server unhealthy after sweep failure: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+
 	// Trigger graceful shutdown.
 	cancel()
 	select {
@@ -234,7 +250,7 @@ func TestRunOptionBStartupAndCleanShutdown(t *testing.T) {
 
 	logText := logs.String()
 	assertNoSecrets(t, logText, "secret_user", "secret_pass", "tok_secret", "worker_tok_secret")
-	for _, msg := range []string{"database pool configured", "flowcore listening", "shutting down server", "server shutdown complete"} {
+	for _, msg := range []string{"database pool configured", "flowcore listening", "lease sweeper started", "shutting down server", "lease sweeper stopped", "server shutdown complete"} {
 		if !strings.Contains(logText, msg) {
 			t.Fatalf("expected log message %q in:\n%s", msg, logText)
 		}
@@ -260,10 +276,21 @@ func TestRunShutdownGatingAndDrainOrdering(t *testing.T) {
 		store *postgres.Store
 	}, 1)
 	runErrCh := make(chan error, 1)
+	var stepsMu sync.Mutex
+	var steps []string
+	var storeRef *postgres.Store
 
 	go func() {
 		runErrCh <- run(ctx, slog.New(slog.NewJSONHandler(io.Discard, nil)), runOptions{
 			shutdownTimeout: 2 * time.Second,
+			onShutdownStep: func(step string) {
+				stepsMu.Lock()
+				defer stepsMu.Unlock()
+				if step == "sweeper_stopped" && storeRef.IsClosed() {
+					step += "(store already closed)"
+				}
+				steps = append(steps, step)
+			},
 			wrapHandler: func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path == "/health/ready" {
@@ -283,6 +310,9 @@ func TestRunShutdownGatingAndDrainOrdering(t *testing.T) {
 	}()
 
 	info := <-readyCh
+	stepsMu.Lock()
+	storeRef = info.store
+	stepsMu.Unlock()
 
 	// Start an in-flight /health/ready request and hold it just before handler execution.
 	type httpResult struct {
@@ -351,6 +381,14 @@ func TestRunShutdownGatingAndDrainOrdering(t *testing.T) {
 
 	if !info.store.IsClosed() {
 		t.Fatal("expected store to be closed after server exited")
+	}
+
+	// Ordered shutdown: HTTP drains, then the sweeper stops, then the store closes.
+	stepsMu.Lock()
+	got := strings.Join(steps, ",")
+	stepsMu.Unlock()
+	if want := "http_stopped,sweeper_stopped,store_closed"; got != want {
+		t.Fatalf("shutdown steps = %s, want %s", got, want)
 	}
 }
 

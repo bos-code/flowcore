@@ -32,11 +32,12 @@ The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 ## In progress
 
 - Phase 04 P2 (`feat/phase04-store-execution`, PR #31, merged as `1e58973`): store claim, heartbeat, complete, fail, sweep and attempt listing with integration and concurrency tests.
-- Phase 04 P3 (`feat/phase04-worker-api`): worker HTTP endpoints behind a shared bearer token. No engine sweeper or SDK yet.
+- Phase 04 P3 (`feat/phase04-worker-api`, PR #32, merged as `ed436cc`): worker HTTP endpoints behind a shared bearer token.
+- Phase 04 P4 (`feat/phase04-engine-sweeper`): expired-lease sweeper in `cmd/flowcore` with ordered shutdown. No SDK or worker process yet.
 
 ## Not implemented
 
-Worker task claiming, leases and heartbeats, fencing checks, retries, lease-expiry recovery, worker processes, Go SDK, and the two-worker / 1,000-task M01 acceptance gate. These are Phase 04: see [phases/PHASE_04.md](phases/PHASE_04.md).
+Worker processes, the Go SDK, and the two-worker / 1,000-task M01 acceptance gate. These are Phase 04 P5–P6: see [phases/PHASE_04.md](phases/PHASE_04.md). Claiming, leases, heartbeats, fencing, retries and lease-expiry recovery are implemented in P2–P4 but not yet proven by M01.
 
 ## Known test-environment requirement
 

@@ -18,6 +18,7 @@
    - `ListJobTasks` achieves `1.07–1.60 ms` pagination without adding a `0002` migration via explicit 5-status `UNION ALL Merge Append` over `tasks_job_status_idx` (ADR-031). If future migrations add new `flowcore.tasks.status` values, update `listJobTasksUnfiltered*SQL` or add a dedicated `(job_id, id)` index.
 5. **Phase 04+ engine readiness composition hook**:
    - `api.NewServerHandler` and `api.NewHandler` accept a single `api.ReadinessChecker` (`*postgres.Store` in `cmd/flowcore`). When Phase 04 introduces `internal/engine` or background lease-expiry sweepers, extend or compose `ReadinessChecker` if engine-specific readiness preconditions are required.
+   - Phase 04 P4 status: still open by decision (PHASE_04 §6.6). The sweeper does not affect readiness: a failed sweep is logged and retried, and leases stay recoverable by any other server, so taking this server out of rotation would not help.
 6. **Authentication, authorization, and tenant isolation**:
    - Deliberately deferred for the loopback-only prototype (ADR-010); must be implemented before any non-local or multi-tenant deployment.
 7. **Pinned CI tooling**:

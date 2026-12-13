@@ -144,6 +144,7 @@ psql -X -w -v ON_ERROR_STOP=1 -c 'SELECT version()'
 run_integration_pkg ./migrations
 run_integration_pkg ./internal/store/postgres
 run_integration_pkg ./internal/api
+run_integration_pkg ./internal/engine
 run_integration_pkg ./cmd/flowcore
 
 printf '==> Building flowcore and migrate for outage/restart recovery check\n'
