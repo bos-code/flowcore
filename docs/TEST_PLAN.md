@@ -120,9 +120,10 @@ Compiled `cmd/flowcore` and two `cmd/worker` processes, 1,000 synthetic tasks in
 - every task terminal; succeeded and failed counts and each type's end state match the plan;
 - `attempt_count` equals the attempt rows; no attempt left `running`, never two at once per task;
 - both worker IDs ran attempts; each worker has `lease_expired` attempts;
-- each succeeded task has exactly one `succeeded` attempt;
+- each succeeded task has exactly one `succeeded` attempt, and no terminal task has zero attempts;
+- attempts of one task never overlap in time (each starts at or after the previous one finished);
 - flaky attempts 1–2 failed (retryable, or expired by a fault) and success came later; each permanent task has exactly one `permanent_failure` attempt;
-- one effect per succeeded effect task, no extra or duplicate effects (execution is at-least-once; the effect store is idempotent by task ID);
+- one effect per succeeded effect task, no extra or duplicate effects, and at least one effect task ran more than one attempt, so the check covers a retried handler (execution is at-least-once; the effect store is idempotent by task ID);
 - `GET /v1/jobs/{id}` counts equal SQL;
 - no lease token, worker token or payload text in any process log.
 

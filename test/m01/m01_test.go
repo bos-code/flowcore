@@ -246,12 +246,27 @@ func (h *harness) createDatabase(adminURL string) {
 }
 
 func (h *harness) migrate() {
-	u, _ := url.Parse(h.dbURL)
+	u, err := url.Parse(h.dbURL)
+	if err != nil {
+		h.t.Fatal(err)
+	}
 	pass, _ := u.User.Password()
-	host, port, _ := net.SplitHostPort(u.Host)
+	host, port := u.Hostname(), u.Port()
+	if host == "" {
+		h.t.Fatal("FLOWCORE_DATABASE_URL has no host")
+	}
+	if port == "" {
+		port = "5432"
+	}
+	env := append(os.Environ(), "PGHOST="+host, "PGPORT="+port, "PGUSER="+u.User.Username(),
+		"PGPASSWORD="+pass, "PGDATABASE="+h.dbName)
+	// Use the URL's own sslmode so migrate connects the way the server does;
+	// when the URL sets none, psql keeps its default (prefer).
+	if mode := u.Query().Get("sslmode"); mode != "" {
+		env = append(env, "PGSSLMODE="+mode)
+	}
 	cmd := exec.CommandContext(h.ctx, filepath.Join(h.bin, "migrate"))
-	cmd.Env = append(os.Environ(), "PGHOST="+host, "PGPORT="+port, "PGUSER="+u.User.Username(),
-		"PGPASSWORD="+pass, "PGDATABASE="+h.dbName, "PGSSLMODE=disable")
+	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
 		h.t.Fatalf("migrate: %v\n%s", err, out)
 	}
@@ -510,8 +525,17 @@ func (h *harness) reconcile(jobs []string) {
 	h.check("SIGKILL'd worker's leases expired (F1)", expA > 0, "%d lease_expired attempts by %s", expA, workerA)
 	h.check("SIGSTOP'd worker's leases expired (F2)", expB > 0, "%d lease_expired attempts by %s", expB, workerB)
 
-	okAttempts := h.scalar(`SELECT count(*) FROM (SELECT a.task_id`+att+` AND t.status = 'succeeded' GROUP BY a.task_id HAVING count(*) FILTER (WHERE a.outcome = 'succeeded') <> 1) x`, jobs)
-	h.check("each succeeded task has exactly one succeeded attempt", okAttempts == 0, "%d tasks differ", okAttempts)
+	okAttempts := h.scalar(`SELECT count(*)`+scoped+` AND t.status = 'succeeded' AND (SELECT count(*) FROM flowcore.task_attempts a WHERE a.task_id = t.id AND a.outcome = 'succeeded') <> 1`, jobs)
+	noAttempts := h.scalar(`SELECT count(*)`+scoped+` AND t.attempt_count = 0`, jobs)
+	h.check("each succeeded task has exactly one succeeded attempt", okAttempts == 0 && noAttempts == 0,
+		"%d succeeded tasks without exactly one succeeded attempt; %d terminal tasks with no attempt", okAttempts, noAttempts)
+
+	// Attempts of one task never overlapped in time: each attempt started at
+	// or after the previous one finished.
+	overlap := h.scalar(`SELECT count(*) FROM (
+  SELECT a.started_at, lag(a.finished_at) OVER (PARTITION BY a.task_id ORDER BY a.attempt_number) AS prev_finished`+att+`) x
+WHERE x.started_at < x.prev_finished`, jobs)
+	h.check("attempts of a task never overlapped", overlap == 0, "%d attempts started before the previous attempt finished", overlap)
 
 	// Attempts 1..flakyFails must fail (retryable, or lease_expired if a
 	// fault hit them first); success may only come on a later attempt.
@@ -600,7 +624,9 @@ func (h *harness) reconcileEffects(jobs []string) {
 		}
 	}
 	multiAttempt := h.scalar(`SELECT count(*) FROM flowcore.tasks t WHERE t.job_id = ANY($1::uuid[]) AND t.task_type = $2 AND t.attempt_count > 1`, jobs, typeEffect)
-	h.check("each succeeded effect task has exactly one effect", missing == 0 && extra == 0 && dup == 0 && len(got) == len(want),
+	// multiAttempt > 0 proves the faults made some effect task run again, so
+	// the one-effect result covers a retried handler, not only clean runs.
+	h.check("each succeeded effect task has exactly one effect", missing == 0 && extra == 0 && dup == 0 && len(got) == len(want) && multiAttempt > 0,
 		"%d effects for %d succeeded effect tasks (missing %d, extra %d, duplicate %d); %d effect tasks ran more than one attempt",
 		len(got), len(want), missing, extra, dup, multiAttempt)
 }

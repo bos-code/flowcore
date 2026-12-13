@@ -59,6 +59,12 @@ else
   # an ephemeral client port on a busy runner.
   export FLOWCORE_DB_PORT="${FLOWCORE_DB_PORT:-0}"
   export FLOWCORE_DB_PASSWORD="${FLOWCORE_DB_PASSWORD:-flowcore_ci_synthetic_only}"
+  # cleanup runs `docker compose down -v`, so refuse a project that already
+  # has containers or volumes: only what this script created gets removed.
+  if [ -n "$(docker compose ps -a -q 2>/dev/null)" ] ||
+    [ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}")" ]; then
+    fail "Compose project ${COMPOSE_PROJECT_NAME} already has containers or volumes; set FLOWCORE_M01_PROJECT to a new name"
+  fi
   STARTED_COMPOSE=1
   docker compose up -d --wait --wait-timeout 90 postgres
   mapped="$(docker compose port postgres 5432)" || fail "could not read the PostgreSQL host port"
