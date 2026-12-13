@@ -4,7 +4,7 @@ set -euo pipefail
 # CI Phase 03 durable job acceptance verification against an isolated PostgreSQL 18.7 Compose project.
 # Delegates the full 22-step compiled-binary HTTP + PostgreSQL verification to scripts/phase03-demo.sh
 # so CI and local operators share one strict, non-skipping acceptance suite without duplicating logic.
-# Note: Go `-tags=integration` packages (./migrations, ./internal/store/postgres, ./internal/api, ./internal/engine, ./cmd/flowcore)
+# Note: Go `-tags=integration` packages (./migrations, ./internal/store/postgres, ./internal/api, ./internal/engine, ./cmd/flowcore, ./cmd/worker)
 # are executed with zero-skip enforcement by scripts/phase02-ci-integration.sh in the same CI job.
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
