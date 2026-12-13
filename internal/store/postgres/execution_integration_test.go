@@ -92,6 +92,8 @@ func TestPhase04ClaimRejectsBadParams(t *testing.T) {
 		{WorkerID: "", TaskTypes: synth, MaxTasks: 1, LeaseDuration: time.Second},
 		{WorkerID: "w", TaskTypes: nil, MaxTasks: 1, LeaseDuration: time.Second},
 		{WorkerID: "w", TaskTypes: []string{"a", "a"}, MaxTasks: 1, LeaseDuration: time.Second},
+		{WorkerID: "w", TaskTypes: []string{"a", " a "}, MaxTasks: 1, LeaseDuration: time.Second},
+		{WorkerID: "w", TaskTypes: []string{"   "}, MaxTasks: 1, LeaseDuration: time.Second},
 		{WorkerID: "w", TaskTypes: synth, MaxTasks: 0, LeaseDuration: time.Second},
 		{WorkerID: "w", TaskTypes: synth, MaxTasks: 257, LeaseDuration: time.Second},
 		{WorkerID: "w", TaskTypes: synth, MaxTasks: 1, LeaseDuration: 0},
@@ -159,13 +161,63 @@ func TestPhase04CompleteReplayAndConflicts(t *testing.T) {
 	if _, err := s.CompleteTask(ctx, newID(t), c.LeaseToken, nil, noDelay); !errors.Is(err, postgres.ErrTaskNotFound) {
 		t.Fatalf("unknown task err = %v, want task_not_found", err)
 	}
-	var ve *domain.ValidationError
-	if _, err := s.CompleteTask(ctx, c.TaskID, c.LeaseToken, []byte(`{bad`), noDelay); !errors.As(err, &ve) {
-		t.Fatalf("invalid JSON err = %v, want validation error", err)
-	}
+	// A duplicate ack replays even when its body would fail validation.
 	big := []byte(`"` + strings.Repeat("x", 65536) + `"`)
-	if _, err := s.CompleteTask(ctx, c.TaskID, c.LeaseToken, big, noDelay); !errors.As(err, &ve) || ve.Code != "result_too_large" {
-		t.Fatalf("oversized result err = %v, want result_too_large", err)
+	for _, body := range [][]byte{[]byte(`{bad`), big} {
+		if out, err := s.CompleteTask(ctx, c.TaskID, c.LeaseToken, body, noDelay); err != nil || !out.Replayed {
+			t.Fatalf("duplicate ack with bad body = %+v, %v; want replay", out, err)
+		}
+	}
+	if out, err := s.FailTask(ctx, postgres.FailParams{TaskID: c.TaskID, LeaseToken: c.LeaseToken, ErrorCode: "Bad Code"}); !errors.Is(err, postgres.ErrAttemptAlreadyFinished) {
+		t.Fatalf("fail with bad code after complete = %+v, %v; want attempt_already_finished", out, err)
+	}
+}
+
+func TestPhase04CompleteValidatesBodyOnLiveLease(t *testing.T) {
+	s, _, dsn := setupMigratedStore(t, 0)
+	seedTasks(t, s, 1)
+	c := claim(t, s, "w1", 1, 30*time.Second)[0]
+	ctx := context.Background()
+	cases := []struct {
+		body []byte
+		code string
+	}{
+		{[]byte(`{bad`), "invalid_result"},
+		{[]byte(`"` + strings.Repeat("x", 65536) + `"`), "result_too_large"},
+		{[]byte(`"a\u0000b"`), "invalid_result"},
+	}
+	for _, tc := range cases {
+		var ve *domain.ValidationError
+		if _, err := s.CompleteTask(ctx, c.TaskID, c.LeaseToken, tc.body, noDelay); !errors.As(err, &ve) || ve.Code != tc.code {
+			t.Fatalf("CompleteTask(%.20q) err = %v, want %s", tc.body, err, tc.code)
+		}
+		if st := taskStatus(t, dsn, c.TaskID); st != "running" {
+			t.Fatalf("status after rejected result = %q, want running (rolled back)", st)
+		}
+	}
+	var ve *domain.ValidationError
+	if _, err := s.FailTask(ctx, postgres.FailParams{TaskID: c.TaskID, LeaseToken: c.LeaseToken, ErrorCode: "Bad Code"}); !errors.As(err, &ve) {
+		t.Fatalf("FailTask bad code err = %v, want validation error", err)
+	}
+	if n := queryCount(t, dsn, `SELECT count(*) FROM flowcore.task_attempts WHERE outcome = 'running'`); n != 1 {
+		t.Fatalf("running attempts after rejected acks = %d, want 1", n)
+	}
+	if out, err := s.CompleteTask(ctx, c.TaskID, c.LeaseToken, []byte(`{"ok":1}`), noDelay); err != nil || out.Status != domain.TaskStateSucceeded {
+		t.Fatalf("valid complete after rejections = %+v, %v", out, err)
+	}
+}
+
+func TestPhase04SubMillisecondLeaseRoundsUp(t *testing.T) {
+	s, _, _ := setupMigratedStore(t, 0)
+	seedTasks(t, s, 1)
+	c := claim(t, s, "w1", 1, 30*time.Second)[0]
+	before := time.Now()
+	exp, err := s.Heartbeat(context.Background(), c.TaskID, c.LeaseToken, time.Nanosecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exp.After(before.Add(-time.Second)) {
+		t.Fatalf("expiry %v not after heartbeat start", exp)
 	}
 }
 

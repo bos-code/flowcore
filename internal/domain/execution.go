@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -175,4 +176,35 @@ type TaskAttempt struct {
 	LeaseExpiresAt *time.Time
 	ErrorCode      string
 	ErrorMessage   string
+}
+
+// MaxClaimTaskTypes bounds the task_types list of one claim request.
+const MaxClaimTaskTypes = 32
+
+// ValidateClaimTaskTypes applies the submission task-type rules to each entry
+// of a claim request and requires 1..MaxClaimTaskTypes distinct types.
+func ValidateClaimTaskTypes(raw []string, maxTypeBytes int) ([]string, error) {
+	if len(raw) == 0 || len(raw) > MaxClaimTaskTypes {
+		return nil, &ValidationError{Field: "task_types", Code: "invalid_task_types",
+			Message: fmt.Sprintf("task_types must list 1 to %d task types", MaxClaimTaskTypes)}
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for i, r := range raw {
+		tt, err := validateTaskType(i, r, maxTypeBytes)
+		if err != nil {
+			var ve *ValidationError
+			if errors.As(err, &ve) {
+				ve.Field = fmt.Sprintf("task_types[%d]", i)
+			}
+			return nil, err
+		}
+		if seen[tt] {
+			return nil, &ValidationError{Field: fmt.Sprintf("task_types[%d]", i), Code: "duplicate_task_type",
+				Message: "task_types must be distinct"}
+		}
+		seen[tt] = true
+		out = append(out, tt)
+	}
+	return out, nil
 }

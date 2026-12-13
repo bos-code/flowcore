@@ -107,3 +107,20 @@ func TestBackoffMaxCeilingDoesNotPanic(t *testing.T) {
 		t.Fatalf("Backoff = %v, want non-negative", d)
 	}
 }
+
+func TestValidateClaimTaskTypes(t *testing.T) {
+	got, err := ValidateClaimTaskTypes([]string{" a ", "b"}, 128)
+	if err != nil || len(got) != 2 || got[0] != "a" {
+		t.Fatalf("= %v, %v", got, err)
+	}
+	many := make([]string, MaxClaimTaskTypes+1)
+	for i := range many {
+		many[i] = strings.Repeat("t", i+1)
+	}
+	for _, bad := range [][]string{nil, {}, {""}, {"a", "a "}, {"x\x01"}, {strings.Repeat("t", 129)}, many} {
+		var ve *ValidationError
+		if _, err := ValidateClaimTaskTypes(bad, 128); !errors.As(err, &ve) {
+			t.Fatalf("%q: err = %v, want validation error", bad, err)
+		}
+	}
+}

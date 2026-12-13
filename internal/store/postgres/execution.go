@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bos-code/flowcore/internal/domain"
@@ -21,11 +22,11 @@ var (
 	ErrAttemptAlreadyFinished = errors.New("attempt_already_finished")
 )
 
-// Limits on claim requests enforced by the store in addition to API validation.
+// Limits enforced by the store in addition to API validation.
 const (
-	MaxClaimTaskTypes = 32
-	MaxClaimBatch     = 256
-	maxResultDBBytes  = 65536
+	MaxClaimBatch    = 256
+	maxResultDBBytes = 65536
+	maxTaskTypeBytes = 128 // tasks.task_type CHECK
 )
 
 // BackoffFunc returns the retry delay after failedAttempt (1-based).
@@ -168,7 +169,7 @@ func (s *Store) ClaimTasks(ctx context.Context, p ClaimParams) ([]domain.Claimed
 	}
 	var out []domain.ClaimedTask
 	err = s.inExecTx(ctx, op, func(qCtx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(qCtx, claimSQL, p.TaskTypes, p.MaxTasks, workerID, p.LeaseDuration.Milliseconds())
+		rows, err := tx.Query(qCtx, claimSQL, p.TaskTypes, p.MaxTasks, workerID, ceilMillis(p.LeaseDuration))
 		if err != nil {
 			return err
 		}
@@ -205,22 +206,23 @@ func (s *Store) Heartbeat(ctx context.Context, taskID, token domain.UUID, lease 
 	if taskID.IsZero() || token.IsZero() || lease <= 0 {
 		return time.Time{}, &domain.ValidationError{Field: "lease_token", Code: "invalid_lease_token", Message: "task id, lease token and lease duration are required"}
 	}
-	qCtx, cancel := s.WithQueryTimeout(ctx)
-	defer cancel()
 	var expires time.Time
-	err := s.pool.QueryRow(qCtx, heartbeatSQL, uuidToPG(taskID), uuidToPG(token), lease.Milliseconds()).Scan(&expires)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.inExecTx(ctx, op, func(qCtx context.Context, tx pgx.Tx) error {
+		err := tx.QueryRow(qCtx, heartbeatSQL, uuidToPG(taskID), uuidToPG(token), ceilMillis(lease)).Scan(&expires)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		var exists bool
-		if err := s.pool.QueryRow(qCtx, taskExistsSQL, uuidToPG(taskID)).Scan(&exists); err != nil {
-			return time.Time{}, s.classify(op, err)
+		if err := tx.QueryRow(qCtx, taskExistsSQL, uuidToPG(taskID)).Scan(&exists); err != nil {
+			return err
 		}
 		if !exists {
-			return time.Time{}, fmt.Errorf("postgres %s: %w", op, ErrTaskNotFound)
+			return fmt.Errorf("postgres %s: %w", op, ErrTaskNotFound)
 		}
-		return time.Time{}, fmt.Errorf("postgres %s: %w", op, ErrLeaseLost)
-	}
+		return fmt.Errorf("postgres %s: %w", op, ErrLeaseLost)
+	})
 	if err != nil {
-		return time.Time{}, s.classify(op, err)
+		return time.Time{}, err
 	}
 	return expires.UTC(), nil
 }
@@ -228,13 +230,15 @@ func (s *Store) Heartbeat(ctx context.Context, taskID, token domain.UUID, lease 
 // CompleteTask marks the task succeeded when token holds its live lease.
 // See ack for replay, late-ack and fencing rules.
 func (s *Store) CompleteTask(ctx context.Context, taskID, token domain.UUID, result []byte, backoff BackoffFunc) (domain.AckOutcome, error) {
-	if len(result) > 0 && !json.Valid(result) {
-		return domain.AckOutcome{}, &domain.ValidationError{Field: "result", Code: "invalid_result", Message: "result must be valid JSON"}
-	}
-	if len(result) > maxResultDBBytes {
-		return domain.AckOutcome{}, resultTooLarge()
-	}
 	return s.ack(ctx, "complete_task", taskID, token, true, backoff, func(qCtx context.Context, tx pgx.Tx, st lockedTask) (domain.AckOutcome, error) {
+		// Body checks run only for a live lease, so a duplicate ack replays
+		// whatever body it carries.
+		if len(result) > 0 && !json.Valid(result) {
+			return domain.AckOutcome{}, invalidResult()
+		}
+		if len(result) > maxResultDBBytes {
+			return domain.AckOutcome{}, resultTooLarge()
+		}
 		if err := execOne(qCtx, tx, finishAttemptSQL, uuidToPG(taskID), uuidToPG(token), string(domain.AttemptOutcomeSucceeded), nil, nil); err != nil {
 			return domain.AckOutcome{}, err
 		}
@@ -243,8 +247,13 @@ func (s *Store) CompleteTask(ctx context.Context, taskID, token domain.UUID, res
 			res = string(result)
 		}
 		if err := execOne(qCtx, tx, succeedTaskSQL, uuidToPG(taskID), res); err != nil {
-			if pgCode(err) == "23514" {
+			switch code := pgCode(err); {
+			case code == "23514":
 				return domain.AckOutcome{}, resultTooLarge()
+			case strings.HasPrefix(code, "22"):
+				// Valid JSON that jsonb cannot store, e.g. \u0000 or a number
+				// out of numeric range.
+				return domain.AckOutcome{}, invalidResult()
 			}
 			return domain.AckOutcome{}, err
 		}
@@ -255,12 +264,6 @@ func (s *Store) CompleteTask(ctx context.Context, taskID, token domain.UUID, res
 // FailTask records a failed attempt. A retryable failure with attempts left
 // moves the task to retry_wait after p.Backoff; otherwise the task fails.
 func (s *Store) FailTask(ctx context.Context, p FailParams) (domain.AckOutcome, error) {
-	if err := domain.ValidateErrorCode(p.ErrorCode); err != nil {
-		return domain.AckOutcome{}, err
-	}
-	if err := domain.ValidateErrorMessage(p.ErrorMessage, 1024); err != nil {
-		return domain.AckOutcome{}, err
-	}
 	outcome := domain.AttemptOutcomePermanentFailure
 	if p.Retryable {
 		outcome = domain.AttemptOutcomeRetryableFailure
@@ -270,6 +273,12 @@ func (s *Store) FailTask(ctx context.Context, p FailParams) (domain.AckOutcome, 
 		msg = p.ErrorMessage
 	}
 	return s.ack(ctx, "fail_task", p.TaskID, p.LeaseToken, false, p.Backoff, func(qCtx context.Context, tx pgx.Tx, st lockedTask) (domain.AckOutcome, error) {
+		if err := domain.ValidateErrorCode(p.ErrorCode); err != nil {
+			return domain.AckOutcome{}, err
+		}
+		if err := domain.ValidateErrorMessage(p.ErrorMessage, 1024); err != nil {
+			return domain.AckOutcome{}, err
+		}
 		if err := execOne(qCtx, tx, finishAttemptSQL, uuidToPG(p.TaskID), uuidToPG(p.LeaseToken), string(outcome), p.ErrorCode, msg); err != nil {
 			return domain.AckOutcome{}, err
 		}
@@ -340,39 +349,44 @@ func (s *Store) ListTaskAttempts(ctx context.Context, taskID domain.UUID) ([]dom
 	if taskID.IsZero() {
 		return nil, &domain.ValidationError{Field: "task_id", Code: "invalid_task_id", Message: "task_id must not be zero"}
 	}
-	qCtx, cancel := s.WithQueryTimeout(ctx)
-	defer cancel()
-	rows, err := s.pool.Query(qCtx, listAttemptsSQL, uuidToPG(taskID))
-	if err != nil {
-		return nil, s.classify(op, err)
-	}
-	defer rows.Close()
 	out := []domain.TaskAttempt{}
-	for rows.Next() {
-		var a domain.TaskAttempt
-		var n int32
-		var outcome string
-		if err := rows.Scan(&n, &a.WorkerID, &outcome, &a.StartedAt, &a.FinishedAt, &a.HeartbeatAt, &a.LeaseExpiresAt, &a.ErrorCode, &a.ErrorMessage); err != nil {
-			return nil, s.classify(op, err)
+	err := s.inExecTx(ctx, op, func(qCtx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(qCtx, listAttemptsSQL, uuidToPG(taskID))
+		if err != nil {
+			return err
 		}
-		a.Attempt, a.Outcome = int(n), domain.AttemptOutcome(outcome)
-		a.StartedAt = a.StartedAt.UTC()
-		utcPtr(a.FinishedAt)
-		utcPtr(a.HeartbeatAt)
-		utcPtr(a.LeaseExpiresAt)
-		out = append(out, a)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, s.classify(op, err)
-	}
-	if len(out) == 0 {
+		defer rows.Close()
+		for rows.Next() {
+			var a domain.TaskAttempt
+			var n int32
+			var outcome string
+			if err := rows.Scan(&n, &a.WorkerID, &outcome, &a.StartedAt, &a.FinishedAt, &a.HeartbeatAt, &a.LeaseExpiresAt, &a.ErrorCode, &a.ErrorMessage); err != nil {
+				return err
+			}
+			a.Attempt, a.Outcome = int(n), domain.AttemptOutcome(outcome)
+			a.StartedAt = a.StartedAt.UTC()
+			utcPtr(a.FinishedAt)
+			utcPtr(a.HeartbeatAt)
+			utcPtr(a.LeaseExpiresAt)
+			out = append(out, a)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(out) > 0 {
+			return nil
+		}
 		var exists bool
-		if err := s.pool.QueryRow(qCtx, taskExistsSQL, uuidToPG(taskID)).Scan(&exists); err != nil {
-			return nil, s.classify(op, err)
+		if err := tx.QueryRow(qCtx, taskExistsSQL, uuidToPG(taskID)).Scan(&exists); err != nil {
+			return err
 		}
 		if !exists {
-			return nil, fmt.Errorf("postgres %s: %w", op, ErrTaskNotFound)
+			return fmt.Errorf("postgres %s: %w", op, ErrTaskNotFound)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -455,7 +469,10 @@ func (s *Store) ack(ctx context.Context, op string, taskID, token domain.UUID, c
 }
 
 // replayOutcome rebuilds the outcome of an already finished attempt when the
-// repeated ack has the same outcome class.
+// repeated ack has the same outcome class. NextRunAt is returned only while
+// that attempt's retry is still the task's pending retry; once the task has
+// been claimed again the old schedule no longer describes anything the caller
+// can act on, so it is null (the per-attempt delay is not stored).
 func replayOutcome(outcome domain.AttemptOutcome, attempt int, complete bool, st lockedTask) (domain.AckOutcome, bool) {
 	r := domain.AckOutcome{Attempt: attempt, Replayed: true}
 	switch {
@@ -504,7 +521,7 @@ func (s *Store) inExecTx(ctx context.Context, op string, fn func(context.Context
 	}
 	defer rollbackTx(tx)
 	if timeout := s.Timeouts().Query; timeout > 0 {
-		if _, err := tx.Exec(qCtx, `SELECT set_config('statement_timeout', $1, true)`, strconv.FormatInt(timeout.Milliseconds(), 10)); err != nil {
+		if _, err := tx.Exec(qCtx, `SELECT set_config('statement_timeout', $1, true)`, strconv.FormatInt(ceilMillis(timeout), 10)); err != nil {
 			return s.classify(op, err)
 		}
 	}
@@ -546,18 +563,11 @@ func validateClaim(p *ClaimParams) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(p.TaskTypes) == 0 || len(p.TaskTypes) > MaxClaimTaskTypes {
-		return "", &domain.ValidationError{Field: "task_types", Code: "invalid_task_types",
-			Message: fmt.Sprintf("task_types must list 1 to %d task types", MaxClaimTaskTypes)}
+	types, err := domain.ValidateClaimTaskTypes(p.TaskTypes, maxTaskTypeBytes)
+	if err != nil {
+		return "", err
 	}
-	seen := make(map[string]bool, len(p.TaskTypes))
-	for _, tt := range p.TaskTypes {
-		if tt == "" || len(tt) > 128 || seen[tt] {
-			return "", &domain.ValidationError{Field: "task_types", Code: "invalid_task_types",
-				Message: "task_types must be distinct, non-empty and at most 128 bytes"}
-		}
-		seen[tt] = true
-	}
+	p.TaskTypes = types
 	if p.MaxTasks < 1 || p.MaxTasks > MaxClaimBatch {
 		return "", &domain.ValidationError{Field: "max_tasks", Code: "invalid_max_tasks",
 			Message: fmt.Sprintf("max_tasks must be between 1 and %d", MaxClaimBatch)}
@@ -566,6 +576,16 @@ func validateClaim(p *ClaimParams) (string, error) {
 		return "", &domain.ValidationError{Field: "lease_duration", Code: "invalid_lease_duration", Message: "lease duration must be positive"}
 	}
 	return workerID, nil
+}
+
+// ceilMillis converts a positive duration to whole milliseconds, rounding up,
+// so a positive lease or timeout never becomes 0 (which PostgreSQL reads as
+// "now" for a lease and "disabled" for statement_timeout).
+func ceilMillis(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	return int64((d + time.Millisecond - 1) / time.Millisecond)
 }
 
 func delayMillis(backoff BackoffFunc, failedAttempt int) int64 {
@@ -596,6 +616,10 @@ func pgCode(err error) string {
 		return pgErr.Code
 	}
 	return ""
+}
+
+func invalidResult() error {
+	return &domain.ValidationError{Field: "result", Code: "invalid_result", Message: "result must be JSON that PostgreSQL jsonb can store"}
 }
 
 func resultTooLarge() error {
