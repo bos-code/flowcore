@@ -1,3 +1,11 @@
 # Defects
 
-No engine defects assessed because the engine is not implemented. Record ID, severity, reproduction, expected/actual, affected commit, fix and regression evidence. A test that has not run is not a passing test.
+No execution-engine defects are assessed yet because the job/worker execution engine (Phase 03+) is not implemented. Record ID, severity, reproduction, expected/actual, affected commit, fix, and regression evidence for all defects. A test that has not run is not a passing test.
+
+## Resolved documentation & environment baseline defects (Phase 02 audit)
+
+| ID | Severity | Symptom / Reproduction | Expected vs Actual | Resolution & Evidence |
+|---|---|---|---|---|
+| `DOC-001` | Medium | `README.md` and `docs/TECHNICAL_DEBT.md` still referenced a temporary `Go 1.23` module minimum and claimed Compose/database connectivity was unverified (`503 engine_not_configured` only). | Docs must reflect `go 1.27.4` (`go.mod`), `pgx/v5` `v5.13.0` connectivity, `/health/ready` live DB verification, and Phase 01/02 scripts. | Updated `README.md`, `docs/DATABASE.md`, `docs/DEVELOPMENT.md`, `docs/API.md`, `docs/TECHNICAL_DEBT.md` on `feat/database-connectivity`. |
+| `DOC-002` | Medium | `docs/TEST_PLAN.md`, `docs/DECISIONS.md`, `docs/REQUIREMENTS.md`, and `docs/ARCHITECTURE.md` lacked Phase 01 migration test evidence and Phase 02 `DB-001`..`DB-023` / ADR-015..026 records, and had stale ADR statuses (`ADR-002`, `ADR-004`). | Canonical docs must trace every Phase 00–02 package, ADR, partial FC requirement, and `DB-001`..`DB-023` check without overclaiming Phase 03 scope. | Updated `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (ADR-001..026), `docs/REQUIREMENTS.md`, `docs/TEST_PLAN.md`, and created `docs/checkpoints/2026-12-07-database-connectivity.md`. |
+| `DOC-003` | Low | Local Windows native PostgreSQL integration tests require `psql.exe` on `PATH` (commonly `C:\Program Files\PostgreSQL\18\bin`), whereas CI/Linux runs `postgres:18.7` via `compose.yaml` (`postgres:18.6` used in local Windows native validation). | Integration tests and docs must handle Windows `psql.exe` lookup cleanly and distinguish CI `18.7` Compose from local Windows `18.6` native runs. | Integration harnesses (`internal/store/postgres/integration_test.go`, `internal/api/integration_test.go`, `cmd/flowcore/acceptance_test.go`) check standard `C:\Program Files\PostgreSQL\18\bin` fallback; `docs/DEVELOPMENT.md` and checkpoint record exact PG `18.6` vs Compose `18.7` versions. |

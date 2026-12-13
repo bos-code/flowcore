@@ -1,4 +1,4 @@
-name: Scaffold CI
+name: CI
 on:
   push:
   pull_request:
@@ -25,11 +25,21 @@ jobs:
             printf '%s\n' "$files"
             exit 1
           fi
-      - run: go vet ./...
-      - run: go test ./...
-      - run: go build ./...
-      - if: runner.os == 'Linux'
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests
+        run: go test ./...
+      - name: Build
+        run: go build ./...
+      - name: Compile integration tests
+        shell: bash
+        run: go test -tags=integration -run='^$' ./...
+      - name: Race detector
+        if: runner.os == 'Linux'
         run: go test -race ./...
+      - name: Vulnerability scan
+        if: runner.os == 'Linux'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
   postgres:
     name: PostgreSQL integration
     runs-on: ubuntu-latest
@@ -40,12 +50,15 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
-      - name: Verify PostgreSQL client
+      - name: Verify PostgreSQL client and curl
         run: |
-          if ! command -v psql >/dev/null; then
+          if ! command -v psql >/dev/null || ! command -v curl >/dev/null; then
             sudo apt-get update
-            sudo apt-get install -y postgresql-client
+            sudo apt-get install -y postgresql-client curl
           fi
           psql --version
+          curl --version
       - name: Schema, migrations, constraints and restart
         run: bash scripts/postgres-integration.sh
+      - name: Phase 02 PostgreSQL integration and recovery
+        run: bash scripts/phase02-ci-integration.sh

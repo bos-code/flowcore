@@ -62,3 +62,16 @@ func TestValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestExpected(t *testing.T) {
+	got, err := Expected()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("expected at least one migration")
+	}
+	if got[0].Version != 1 || got[0].Name != "0001_execution.sql" || len(got[0].Checksum) != 64 {
+		t.Fatalf("unexpected first migration metadata: %+v", got[0])
+	}
+}
