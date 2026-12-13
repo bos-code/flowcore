@@ -6,3 +6,4 @@
 *.exe
 *.test
 coverage.out
+/m01-reports/

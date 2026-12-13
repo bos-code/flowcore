@@ -256,7 +256,7 @@ public static class FlowCoreDemoProcess {
 function Wait-PgIsReady {
     param([int]$Attempts = 45)
     for ($i = 0; $i -lt $Attempts; $i++) {
-        & docker compose exec -T postgres pg_isready -U flowcore -d flowcore 2>$null | Out-Null
+        & docker compose exec -T postgres pg_isready -h 127.0.0.1 -U flowcore -d flowcore 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) {
             return
         }

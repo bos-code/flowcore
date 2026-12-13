@@ -34,11 +34,12 @@ The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 - Phase 04 P2 (`feat/phase04-store-execution`, PR #31, merged as `1e58973`): store claim, heartbeat, complete, fail, sweep and attempt listing with integration and concurrency tests.
 - Phase 04 P3 (`feat/phase04-worker-api`, PR #32, merged as `ed436cc`): worker HTTP endpoints behind a shared bearer token.
 - Phase 04 P4 (`feat/phase04-engine-sweeper`, PR #33, merged as `d19b4e0`): expired-lease sweeper in `cmd/flowcore` with ordered shutdown.
-- Phase 04 P5 (`feat/phase04-go-sdk-worker`): Go worker SDK and `cmd/worker` with synthetic handlers.
+- Phase 04 P5 (`feat/phase04-go-sdk-worker`, PR #34, merged as `963e42c`): Go worker SDK and `cmd/worker` with synthetic handlers.
+- Phase 04 P6 (`test/phase04-m01-acceptance`): M01 crash-recovery acceptance in CI (three runs per CI job), F5 ack-outage and F9 clock-skew tests, fault-to-test map in [TEST_PLAN.md](TEST_PLAN.md).
 
 ## Not implemented
 
-The two-worker / 1,000-task M01 acceptance gate (Phase 04 P6): see [phases/PHASE_04.md](phases/PHASE_04.md). Claiming, leases, heartbeats, fencing, retries, lease-expiry recovery, the Go SDK and `cmd/worker` are implemented in P2–P5 but not yet proven by M01.
+Phase 04 P7: worker throughput benchmarks and closing docs. The M01 gate also needs one run on the owner's machine (`scripts/phase04-m01.sh`); that run has not happened yet.
 
 ## Known test-environment requirement
 

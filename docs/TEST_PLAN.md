@@ -111,6 +111,39 @@ Verified via both `TestPhase03_CompiledBinary22StepAcceptance` (`cmd/flowcore/ph
 
 ---
 
-## Phase 04+ — Execution engine & workers (NOT RUN / NOT IMPLEMENTED)
+## Phase 04 — Execution engine & workers (P2–P6; M01 in PR CI)
 
-Concurrent `SKIP LOCKED` workers (`POST /v1/workers/claim`), task execution handlers, temporary/permanent failures, bounded retries/backoff, worker kill + lease expiry recovery, heartbeat renewal (`POST /v1/tasks/{id}/heartbeat`), stale completion/failure rejection, commit-before-ack idempotent test effects, and worker execution throughput benchmarks are **not implemented and not run**.
+### M01 crash-recovery acceptance (`scripts/phase04-m01.sh`, `test/m01`, build tag `m01`)
+
+Compiled `cmd/flowcore` and two `cmd/worker` processes, 1,000 synthetic tasks in two jobs (80% `synthetic.effect`, 15% `synthetic.flaky`, 5% `synthetic.permanent_fail`), lease 5s. Mid-run: worker A is `SIGKILL`ed and restarted, worker B is `SIGSTOP`ed for 8s and resumed, `cmd/flowcore` is restarted. Each run uses a fresh database and is reconciled from SQL and the effect directory, not from the API alone:
+
+- every task terminal; succeeded and failed counts and each type's end state match the plan;
+- `attempt_count` equals the attempt rows; no attempt left `running`, never two at once per task;
+- both worker IDs ran attempts; each worker has `lease_expired` attempts;
+- each succeeded task has exactly one `succeeded` attempt, and no terminal task has zero attempts;
+- attempts of one task never overlap in time (each starts at or after the previous one finished);
+- flaky attempts 1–2 failed (retryable, or expired by a fault) and success came later; each permanent task has exactly one `permanent_failure` attempt;
+- one effect per succeeded effect task, no extra or duplicate effects, and at least one effect task ran more than one attempt, so the check covers a retried handler (execution is at-least-once; the effect store is idempotent by task ID);
+- `GET /v1/jobs/{id}` counts equal SQL;
+- no lease token, worker token or payload text in any process log.
+
+CI runs it three times in a row in the PostgreSQL job and uploads each run's JSON report as the `phase04-m01-reconciliation` artefact. A run that fails, skips or writes no report fails the job.
+
+### Fault scenarios (docs/phases/PHASE_04.md §9)
+
+| ID | Fault | Tests |
+|----|-------|-------|
+| F1 | Worker `SIGKILL` mid-handler | M01 (`SIGKILL'd worker's leases expired`); `TestPhase04SweepRecoversExpiredLeases`; `TestPhase04SweeperLoopRecoversExpiredLeases` |
+| F2 | Worker `SIGSTOP` past its lease | M01 (`SIGSTOP'd worker's leases expired`, one effect per task); `TestPhase04LateAckRecoversThenLeaseLost`; `TestPhase04HeartbeatFencing`; `TestWorkerLeaseLostCancelsHandlerWithoutAck` |
+| F3 | Ack committed, response lost | `TestPhase04CompleteReplayAndConflicts`; `TestWorkerRetriesAckAndAcceptsReplay` |
+| F4 | API server restart under load | M01 (server restart mid-run, all tasks still finish and reconcile) |
+| F5 | PostgreSQL outage during claim or ack | `TestPhase04ClaimOutageLeavesNoOrphanAttempt`; `TestPhase04AckOutageLeavesNoPartialTransition` |
+| F6 | Permanent handler error | `TestPhase04FailRetryThenPermanent`; M01 (one `permanent_failure` per permanent task) |
+| F7 | Retryable failures up to `max_attempts` | `TestPhase04RetryableOnLastAttemptFails`; `TestPhase04FailRetryThenPermanent`; M01 (flaky tasks) |
+| F8 | Concurrent claim storm | `TestPhase04ConcurrentClaimersNoDoubleLease`; `TestPhase04ClaimLeasesEachTaskOnce`; `TestPhase04TwoSweepersRaceWithoutDoubleRecovery` |
+| F9 | Clock skew between worker and server | `TestWorkerIgnoresServerClockSkew` (worker paces from durations, ±1h offset); lease deadlines are set from the database clock in `claimSQL`/`heartbeatSQL` |
+| F10 | Unknown task type on a worker | type-filter assertions in `TestPhase04ClaimLeasesEachTaskOnce` |
+| F11 | Oversized result | `TestWorkerConvertsResultTooLargeToPermanentFail`; `TestPhase04CompleteValidatesBodyOnLiveLease`; `TestWorkerRequestValidation` |
+| F12 | Handler hangs, worker healthy | Known limit (§9), fixed by M02 timeouts; no test in P6 |
+
+Benchmarks (P7) are **not run yet**.

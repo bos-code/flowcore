@@ -41,6 +41,7 @@ type fakeServer struct {
 	ackStatus   func(n int, c ackCall) (int, string, bool)
 	claimStatus int
 	issued      map[string]string // task ID -> lease token handed out by claim
+	skew        time.Duration     // added to every lease_expires_at, as a server clock offset would be
 	srv         *httptest.Server
 }
 
@@ -92,8 +93,9 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 		n := min(req.MaxTasks, len(f.queue))
 		out := f.queue[:n]
 		f.queue = f.queue[n:]
-		for _, t := range out {
-			f.issued[t.TaskID] = t.LeaseToken
+		for i := range out {
+			f.issued[out[i].TaskID] = out[i].LeaseToken
+			out[i].LeaseExpiresAt = time.Now().Add(time.Duration(f.leaseMs)*time.Millisecond + f.skew)
 		}
 		_ = json.NewEncoder(w).Encode(ClaimResponse{LeaseDurationMs: f.leaseMs, HeartbeatIntervalMs: f.hbMs, Tasks: append([]ClaimedTask{}, out...)})
 	case isTask && action == "heartbeat":
@@ -112,7 +114,7 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"lease_expires_at": time.Now().Add(time.Minute)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"lease_expires_at": time.Now().Add(time.Minute + f.skew)})
 	case isTask && (action == "complete" || action == "fail"):
 		var c ackCall
 		_ = json.NewDecoder(r.Body).Decode(&c)
