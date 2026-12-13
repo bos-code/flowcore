@@ -157,6 +157,15 @@ The Phase 01 foundation creates the `flowcore` schema and execution tables in Po
 - `flowcore.task_attempts`: attempt history (`task_id` FK, `attempt_number` 1–100, unique fencing `token`, non-blank `worker_id` 1–128 bytes, `outcome` in `running|succeeded|retryable_failure|permanent_failure|lease_expired`, `started_at`, `finished_at`).
 - Indexes: `task_attempts_one_running_idx` (unique partial index enforcing at most one `running` attempt per task), `tasks_job_status_idx`, `tasks_claim_idx` (`WHERE status IN ('queued','retry_wait')`), and `tasks_expired_lease_idx` (`WHERE status = 'running'`).
 
+## Phase 04 schema additions (`migrations/0002_execution_results.sql`)
+
+Additive and nullable; existing rows are not rewritten.
+
+- `task_attempts.heartbeat_at`, `task_attempts.lease_expires_at`: finite timestamps when set.
+- `task_attempts.error_code` (1–64 bytes) and `task_attempts.error_message` (≤ 1024 bytes): allowed only on `retryable_failure`, `permanent_failure` or `lease_expired` attempts (`task_attempts_error_only_on_failure`); a message needs a code (`task_attempts_message_needs_code`).
+- `tasks.result` (`jsonb`, ≤ 65536 bytes as text): allowed only on `succeeded` tasks (`tasks_result_only_on_success`). The API cap (`FLOWCORE_MAX_TASK_RESULT_BYTES`, default 16384) is lower.
+- A server built with `0002` reports `schema_incompatible` against a database migrated only to `0001`, and the reverse (`TestValidateLedgerPhase04Compatibility`). The upgrade from a `0001` database with rows is covered by `TestPostgresFoundation`.
+
 ## Migration runner (`migrations/migrate.go`, `cmd/migrate`)
 
 - **Ordering**: Embedded `*.sql` files are loaded in lexical filename order matching `^([0-9]{4})_[a-z0-9_]+\.sql$` and must start at `0001` with contiguous numbering and non-empty SQL. `migrations.Expected()` exports the ordered `[]ExpectedMigration` metadata (`Version`, `Name`, `Checksum`) reused at runtime by `Store.VerifySchema`.

@@ -63,7 +63,7 @@ Phase 02–03 enforce defense-in-depth so database credentials, usernames, passw
 ## Dependency & CI security hygiene
 
 - `.github/workflows/ci.yml` runs with `permissions: contents: read`.
-- Linux CI runs `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` (pinned since 2026-12-13) and `go test -race ./...`. New vulnerability findings fail CI and are recorded as defects (see `CI-001`: Go `1.27.4` HTTP/2 findings; the proposed fix is the move to Go `1.27.5` in Phase 04 Stage 0, and `CI-001` stays open until a green post-merge `main` run is recorded in `docs/STATUS.md`).
+- Linux CI runs `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` (pinned since 2026-12-13) and `go test -race ./...`. New vulnerability findings fail CI and are recorded as defects (see `CI-001`: Go `1.27.4` HTTP/2 findings; fixed by the move to Go `1.27.5` in Phase 04 Stage 0; closed after `main` run `49073501754` passed).
 
 ## Pre-production security requirements (not yet implemented)
 

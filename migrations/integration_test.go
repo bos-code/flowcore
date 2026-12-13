@@ -112,7 +112,7 @@ func TestPostgresFoundation(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("migration applied %d times", count)
 	}
-	assert("SELECT count(*) FROM flowcore.schema_migrations;", "1")
+	assert("SELECT count(*) FROM flowcore.schema_migrations;", "2")
 	assert("SELECT count(*) FROM information_schema.tables WHERE table_schema='flowcore' AND table_type='BASE TABLE';", "4")
 	assert("SELECT count(*) FROM pg_indexes WHERE schemaname='flowcore' AND indexname IN ('tasks_job_status_idx','tasks_claim_idx','tasks_expired_lease_idx','task_attempts_one_running_idx');", "4")
 	t.Log("PASS fresh migration, indexes and concurrent migration serialization")
@@ -144,12 +144,12 @@ func TestPostgresFoundation(t *testing.T) {
 	t.Log("PASS uniqueness, foreign keys, state, attempts, payload and lease constraints")
 	must("BEGIN; INSERT INTO flowcore.jobs(idempotency_key,request_hash) VALUES ('rollback-seed'," + hash + "); ROLLBACK;")
 	assert("SELECT count(*) FROM flowcore.jobs WHERE idempotency_key='rollback-seed';", "0")
-	failed := append(append([]migration(nil), all...), migration{2, "0002_failure.sql", "CREATE TABLE flowcore.rollback_probe(id integer); SELECT 1/0;"})
+	failed := append(append([]migration(nil), all...), migration{3, "0003_failure.sql", "CREATE TABLE flowcore.rollback_probe(id integer); SELECT 1/0;"})
 	if out, err := run(failed); err == nil || !strings.Contains(out, "division by zero") {
 		t.Fatalf("expected deliberate migration error: %v\n%s", err, out)
 	}
 	assert("SELECT (to_regclass('flowcore.rollback_probe') IS NULL)::text;", "true")
-	assert("SELECT count(*) FROM flowcore.schema_migrations;", "1")
+	assert("SELECT count(*) FROM flowcore.schema_migrations;", "2")
 	changed := append([]migration(nil), all...)
 	changed[0].sql += "\n-- changed"
 	if out, err := run(changed); err == nil || !strings.Contains(out, "modified") {
@@ -163,6 +163,35 @@ func TestPostgresFoundation(t *testing.T) {
 	assert("SELECT count(*) FROM flowcore.tasks;", "1")
 	assert("SELECT count(*) FROM flowcore.task_attempts;", "1")
 	t.Log("PASS repeated migration and record preservation")
+
+	// Phase 04 (0002): result, error and heartbeat constraints.
+	reject("UPDATE flowcore.task_attempts SET error_code='boom' WHERE task_id="+task+";", "23514")
+	reject("UPDATE flowcore.task_attempts SET error_message='boom' WHERE task_id="+task+";", "23514")
+	reject("UPDATE flowcore.task_attempts SET heartbeat_at='infinity' WHERE task_id="+task+";", "23514")
+	reject("UPDATE flowcore.tasks SET result='{}'::jsonb WHERE id="+task+";", "23514")
+	reject("BEGIN; UPDATE flowcore.task_attempts SET outcome='retryable_failure', finished_at=clock_timestamp(), error_message='no code' WHERE task_id="+task+"; ROLLBACK;", "23514")
+	reject("BEGIN; UPDATE flowcore.task_attempts SET outcome='retryable_failure', finished_at=clock_timestamp(), error_code=repeat('x',65) WHERE task_id="+task+"; ROLLBACK;", "23514")
+	reject("BEGIN; UPDATE flowcore.task_attempts SET outcome='retryable_failure', finished_at=clock_timestamp(), error_code='x', error_message=repeat('m',1025) WHERE task_id="+task+"; ROLLBACK;", "23514")
+	must("BEGIN; UPDATE flowcore.task_attempts SET heartbeat_at=clock_timestamp(), lease_expires_at=clock_timestamp()+interval '30 seconds' WHERE task_id=" + task + "; UPDATE flowcore.task_attempts SET outcome='retryable_failure', finished_at=clock_timestamp(), error_code='upstream_timeout', error_message='timed out' WHERE task_id=" + task + "; ROLLBACK;")
+	must("BEGIN; UPDATE flowcore.task_attempts SET outcome='succeeded', finished_at=clock_timestamp() WHERE task_id=" + task + "; UPDATE flowcore.tasks SET status='succeeded', lease_token=NULL, lease_expires_at=NULL, finished_at=clock_timestamp(), result='{\"ok\":true}'::jsonb WHERE id=" + task + "; ROLLBACK;")
+	t.Log("PASS 0002 result, error and heartbeat constraints")
+
+	// Upgrade path: a database migrated only to 0001 that already holds rows
+	// gains 0002 in place, keeps its rows, and leaves the new columns NULL.
+	must(`BEGIN;
+ALTER TABLE flowcore.task_attempts DROP CONSTRAINT task_attempts_error_only_on_failure, DROP CONSTRAINT task_attempts_message_needs_code,
+  DROP COLUMN heartbeat_at, DROP COLUMN lease_expires_at, DROP COLUMN error_code, DROP COLUMN error_message;
+ALTER TABLE flowcore.tasks DROP CONSTRAINT tasks_result_only_on_success, DROP COLUMN result;
+DELETE FROM flowcore.schema_migrations WHERE version = 2;
+COMMIT;`)
+	assert("SELECT count(*) FROM flowcore.schema_migrations;", "1")
+	if out, err := run(all); err != nil || strings.Count(out, "Applying ") != 1 || !strings.Contains(out, "Applying 0002_execution_results.sql") {
+		t.Fatalf("upgrade from 0001 failed: %v\n%s", err, out)
+	}
+	assert("SELECT count(*) FROM flowcore.schema_migrations;", "2")
+	assert("SELECT count(*) FROM flowcore.task_attempts WHERE heartbeat_at IS NULL AND lease_expires_at IS NULL AND error_code IS NULL AND error_message IS NULL;", "1")
+	assert("SELECT count(*) FROM flowcore.tasks WHERE result IS NULL;", "1")
+	t.Log("PASS upgrade from a 0001-only database with existing rows")
 	t.Run("invalid_connection", func(t *testing.T) {
 		t.Setenv("PGDATABASE", "flowcore_missing_database")
 		if out, err := run(all); err == nil || !strings.Contains(out, "does not exist") {

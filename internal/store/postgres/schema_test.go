@@ -413,3 +413,26 @@ func TestVerifySchemaClosedStore(t *testing.T) {
 		t.Fatalf("closed Store VerifySchema reason = %q, want shutting_down", ReasonOf(err))
 	}
 }
+
+// TestValidateLedgerPhase04Compatibility proves, against the real embedded
+// migrations, that a server built with 0002 rejects a database migrated only
+// to 0001, and that a server built only with 0001 rejects a 0002 database.
+func TestValidateLedgerPhase04Compatibility(t *testing.T) {
+	expected, err := migrations.Expected()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(expected) < 2 || expected[1].Name != "0002_execution_results.sql" {
+		t.Fatalf("expected 0002_execution_results.sql to be embedded, got %+v", expected)
+	}
+	ledger := healthyFakeQuerier(expected).ledger
+	if err := validateLedger(ledger, expected); err != nil {
+		t.Fatalf("matching ledger rejected: %v", err)
+	}
+	if err := validateLedger(ledger[:1], expected); ReasonOf(err) != ReasonSchemaIncompatible {
+		t.Fatalf("0001-only database with 0002 server: want schema_incompatible, got %v", err)
+	}
+	if err := validateLedger(ledger, expected[:1]); ReasonOf(err) != ReasonSchemaIncompatible {
+		t.Fatalf("0002 database with 0001-only server: want schema_incompatible, got %v", err)
+	}
+}

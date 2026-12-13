@@ -8,16 +8,16 @@
 | 002 | PostgreSQL as durable source of truth | Established (schema, migrations, pool connectivity, and job/task persistence queries implemented; worker claim/execution queries deferred to Phase 04+) |
 | 003 | At-least-once execution, idempotent external effects | Established |
 | 004 | REST JSON first | Established for health & job management (`/health/*`, `/v1/jobs*`); worker `/v1/workers/*` and `/v1/tasks/*` endpoints deferred to Phase 04+ |
-| 005 | Independent workers | Proposed |
-| 006 | Transactional claims using SKIP LOCKED | Proposed |
+| 005 | Independent workers | Accepted (Phase 04 D2: separate processes over HTTP; see ADR-035) |
+| 006 | Transactional claims using SKIP LOCKED | Accepted (Phase 04; claim SQL in PHASE_04.md §6.3, implemented in P2) |
 | 007 | Derive progress from task states | Established (`GetJobProgress` single-query snapshot + `DeriveJobStatus` / `ComputeProgressPercent`) |
-| 008 | Database-authoritative lease clock and fencing | Proposed |
+| 008 | Database-authoritative lease clock and fencing | Accepted (Phase 04; `clock_timestamp()` deadlines, `lease_token` fencing, D4 late-ack rule) |
 | 009 | Large inputs owned by application | Established |
 | 010 | Loopback-only unauthenticated prototype | Established |
 | 011 | Apache-2.0 recommended; owner decision pending | Open |
 | 012 | Product differentiation | Open |
 | 013 | Distributed deployment | Deferred |
-| 014 | Retry/timeout defaults | Experimental |
+| 014 | Retry/timeout defaults | Accepted (Phase 04 D6: lease 30s, heartbeat 10s, 3 attempts, full-jitter backoff base 1s cap 60s, sweep 5s; `internal/config/execution.go`; revisit with P7 benchmarks) |
 
 Record rationale, alternatives, invariants, and verification evidence before changing a decision. No extra infrastructure without measured need.
 
@@ -366,3 +366,16 @@ Record rationale, alternatives, invariants, and verification evidence before cha
 - **Trade-offs**: Callers inspecting task payloads must retain them in application storage (per ADR-009) or await a dedicated explicit task-detail contract if ever needed.
 - **Security**: Explicitly asserted in both unit (`TestListJobTasksPaginationAndSecurity`) and live HTTP integration tests (`TestPhase03_HTTPJobsLifecyclePaginationAndIdempotency`).
 - **Verification Evidence**: `internal/domain/job.go`, `internal/store/postgres/jobs.go`, `TestListJobTasksPaginationAndSecurity`, `TestPhase03_HTTPJobsLifecyclePaginationAndIdempotency`.
+
+---
+
+## Phase 04 decisions (`docs/phases/PHASE_04.md`)
+
+### ADR-035: HTTP-only workers authenticated by a shared worker token
+
+- **Context**: Phase 04 adds worker processes that claim, heartbeat, complete and fail tasks. Workers must run as separate processes (ADR-005) without new infrastructure, and the prototype is still loopback-only (ADR-010).
+- **Decision**: Workers talk to `cmd/flowcore` only over the REST API (`/v1/workers/claim`, `/v1/tasks/{id}/heartbeat|complete|fail`, `GET /v1/tasks/{id}/attempts`). These endpoints require `Authorization: Bearer <FLOWCORE_WORKER_TOKEN>`: at least 32 bytes, no whitespace or control characters, compared in constant time, never logged, and checked before any database access (`401 unauthorized`). Without a token the worker endpoints are disabled. Job submission and the Phase 03 read endpoints keep their Phase 03 behaviour.
+- **Alternatives**: (1) Workers connect to PostgreSQL directly: fewer hops, but every worker holds database credentials and the fencing rules live in every client. (2) Per-worker credentials or mTLS: stronger identity, but needs key distribution that M01 does not require.
+- **Rationale**: One place enforces fencing and state transitions; workers need no database access; a shared secret is enough to keep stray local processes from acknowledging tasks on a loopback-only server.
+- **Trade-offs**: All workers share one secret, and `worker_id` is informational, not an identity. Revisit with multi-tenant auth before any non-loopback deployment.
+- **Verification Evidence**: P1: `internal/config/execution.go`, `internal/config/execution_test.go` (`TestLoadExecutionConfigRejects`, `TestExecutionConfigNeverLogsToken`). Endpoint checks land in P3.

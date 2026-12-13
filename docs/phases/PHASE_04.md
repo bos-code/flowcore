@@ -1,7 +1,7 @@
 # Phase 04 — Worker Execution Engine (specification, DRAFT)
 
-> Status: **APPROVED PLAN — not implemented.** Written 2026-12-13 against `main` @ `cb4eec7`; owner approved the Go 1.27.5 move (Stage 0) and delegated decisions D2–D9 to the recommendations recorded in §15 (2026-12-13).
-> Nothing in this document beyond Stage 0 has been built or measured. Every number marked *target* is a proposal, not a result.
+> Status: **APPROVED PLAN — in progress.** Stage 0 merged (#29, `b3a5e2e`); P1 in review. Written 2026-12-13 against `main` @ `cb4eec7`; owner approved the Go 1.27.5 move (Stage 0) and delegated decisions D2–D9 to the recommendations recorded in §15 (2026-12-13).
+> Only what `docs/STATUS.md` lists as merged has been built; nothing has been measured yet. Every number marked *target* is a proposal, not a result.
 > This file is the source of truth for Phase 04. Change it in a PR before changing behaviour it specifies.
 
 ## 1. Objective
