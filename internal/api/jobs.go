@@ -37,6 +37,13 @@ type ServerDependencies struct {
 	Jobs      JobStore
 	Limits    config.LimitsConfig
 	Logger    *slog.Logger
+
+	// Workers and Execution enable the Phase 04 worker endpoints. They are
+	// registered only when Workers is set and Execution has a worker token.
+	Workers   WorkerStore
+	Execution config.ExecutionConfig
+	// Rand drives retry jitter; nil uses math/rand/v2.
+	Rand domain.RandSource
 }
 
 type jobProgressResponse struct {
@@ -84,6 +91,7 @@ func NewServerHandler(deps ServerDependencies) http.Handler {
 	mux.HandleFunc("POST /v1/jobs", s.handleSubmitJob)
 	mux.HandleFunc("GET /v1/jobs/{id}", s.handleGetJob)
 	mux.HandleFunc("GET /v1/jobs/{id}/tasks", s.handleListJobTasks)
+	registerWorkerRoutes(mux, deps, limits)
 
 	return mux
 }

@@ -2,7 +2,7 @@
 
 ## Current trust boundary (Phase 03)
 
-Local trusted clients, operators, and local PostgreSQL instances only. **No HTTP API or worker authentication is implemented yet**; do not expose FlowCore to untrusted networks or store production data.
+Local trusted clients, operators, and local PostgreSQL instances only. Job submission endpoints have **no authentication**. Worker endpoints use one shared bearer token (`FLOWCORE_WORKER_TOKEN`, ADR-035) with no per-worker identity. Do not expose FlowCore to untrusted networks or store production data.
 
 ### Network binding restrictions
 
@@ -60,6 +60,16 @@ Phase 02–03 enforce defense-in-depth so database credentials, usernames, passw
 - **HTTP server (`cmd/flowcore/main.go`)**: `ReadHeaderTimeout: 5s`, `ReadTimeout: 10s`, `WriteTimeout: 10s`, `IdleTimeout: 30s`, `MaxHeaderBytes: 16 << 10` (16 KiB).
 - **Probe storm protection**: `Store.CheckReadiness` coalesces concurrent `/health/ready` requests into a single in-flight probe bounded by `HealthTimeout`.
 
+## Worker authentication (Phase 04 P3)
+
+- One shared token, at least 32 bytes of valid UTF-8 with no whitespace, control or format characters, read from `FLOWCORE_WORKER_TOKEN`. It is excluded from JSON, logs and `LogAttrs()`.
+- The server keeps only its SHA-256 digest and compares digests with `subtle.ConstantTimeCompare`, so the check takes the same time for any wrong token.
+- Without a token the worker routes are not registered (404), so a missing setting fails closed.
+- The handler keeps only the digest, not the token. A client `X-Request-Id` equal to the token is replaced, and a `worker_id` equal to it is rejected, so the token cannot reach logs or the database that way.
+- Job submission has no authentication, so anyone who can reach the API can enqueue tasks that token-holding workers will run. Until API authentication exists, keep FlowCore on a trusted network.
+- Any holder of the token can claim, ack or fail any task; the lease token fences a single attempt but is not an identity. Per-worker credentials and rotation are deferred (see ADR-035).
+- Tested in `TestWorkerAuthRejectsBeforeStore`, `TestWorkerLogsNeverCarrySecretsOrPayloads` and the `cmd/flowcore` startup tests.
+
 ## Dependency & CI security hygiene
 
 - `.github/workflows/ci.yml` runs with `permissions: contents: read`.
@@ -69,7 +79,7 @@ Phase 02–03 enforce defense-in-depth so database credentials, usernames, passw
 
 Before any non-local or multi-worker production deployment:
 
-- API and worker authentication/authorization credentials and tenant isolation.
+- API authentication, per-worker credentials with rotation, and tenant isolation.
 - HTTP-level rate limiting and per-client request/submission quotas on `/v1/*` endpoints.
 - TLS enforcement (`sslmode=require`/`verify-full`) validation for non-loopback PostgreSQL targets.
 - Log retention, audit trail, and container supply-chain pinning.

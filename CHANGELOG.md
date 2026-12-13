@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Phase 04 P3 — Worker HTTP API (`feat/phase04-worker-api`)
+
+- Added `internal/api/workers.go`: `POST /v1/workers/claim`, `POST /v1/tasks/{task_id}/heartbeat|complete|fail`, `GET /v1/tasks/{task_id}/attempts`, behind a shared bearer token (`FLOWCORE_WORKER_TOKEN`, ADR-035). Routes are not registered without the token.
+- Strict body decoding (128 KiB, JSON only), fixed error codes, and logs without tokens, payloads or results.
+- Result, error code and error message are checked by the store only on a live lease, so a retried ack replays. `retryable` is required on fail. The handler keeps only the token digest and never logs or stores a request id or worker id equal to the token.
+- `cmd/flowcore` loads the execution config at startup and rejects a bad worker token before listening.
+- Unit tests with a fake store, an HTTP lifecycle test against PostgreSQL, and startup tests for the token.
+
 ### Phase 04 P2 — Store execution queries (`feat/phase04-store-execution`)
 
 - Added `internal/store/postgres/execution.go`: `ClaimTasks`, `Heartbeat`, `CompleteTask`, `FailTask`, `SweepExpiredLeases`, `ListTaskAttempts`, with sentinels `ErrTaskNotFound`, `ErrLeaseLost`, `ErrAttemptAlreadyFinished`. Every execution transaction is `READ COMMITTED` with `SET LOCAL statement_timeout` equal to the query timeout.

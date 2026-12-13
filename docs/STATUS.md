@@ -31,7 +31,8 @@ The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 
 ## In progress
 
-- Phase 04 P2 (`feat/phase04-store-execution`, PR #31): store claim, heartbeat, complete, fail, sweep and attempt listing with integration and concurrency tests. No worker HTTP endpoints, engine sweeper or SDK yet.
+- Phase 04 P2 (`feat/phase04-store-execution`, PR #31, merged as `1e58973`): store claim, heartbeat, complete, fail, sweep and attempt listing with integration and concurrency tests.
+- Phase 04 P3 (`feat/phase04-worker-api`): worker HTTP endpoints behind a shared bearer token. No engine sweeper or SDK yet.
 
 ## Not implemented
 

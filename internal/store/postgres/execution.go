@@ -48,7 +48,19 @@ type FailParams struct {
 	Retryable    bool
 	ErrorCode    string
 	ErrorMessage string
-	Backoff      BackoffFunc
+	// MaxErrorMessageBytes optionally lowers the message limit (0: 1024).
+	MaxErrorMessageBytes int
+	Backoff              BackoffFunc
+}
+
+// CompleteParams is the input to Complete.
+type CompleteParams struct {
+	TaskID     domain.UUID
+	LeaseToken domain.UUID
+	Result     []byte
+	// MaxResultBytes optionally lowers the raw result limit (0: 65536).
+	MaxResultBytes int
+	Backoff        BackoffFunc
 }
 
 const (
@@ -230,13 +242,23 @@ func (s *Store) Heartbeat(ctx context.Context, taskID, token domain.UUID, lease 
 // CompleteTask marks the task succeeded when token holds its live lease.
 // See ack for replay, late-ack and fencing rules.
 func (s *Store) CompleteTask(ctx context.Context, taskID, token domain.UUID, result []byte, backoff BackoffFunc) (domain.AckOutcome, error) {
-	return s.ack(ctx, "complete_task", taskID, token, true, backoff, func(qCtx context.Context, tx pgx.Tx, st lockedTask) (domain.AckOutcome, error) {
-		// Body checks run only for a live lease, so a duplicate ack replays
-		// whatever body it carries.
+	return s.Complete(ctx, CompleteParams{TaskID: taskID, LeaseToken: token, Result: result, Backoff: backoff})
+}
+
+// Complete is CompleteTask with an optional caller limit on the raw result
+// size (p.MaxResultBytes, 0 means the database limit). Like every body check,
+// the limit applies only to a live lease, so a duplicate ack still replays.
+func (s *Store) Complete(ctx context.Context, p CompleteParams) (domain.AckOutcome, error) {
+	taskID, token, result := p.TaskID, p.LeaseToken, p.Result
+	limit := maxResultDBBytes
+	if p.MaxResultBytes > 0 && p.MaxResultBytes < limit {
+		limit = p.MaxResultBytes
+	}
+	return s.ack(ctx, "complete_task", taskID, token, true, p.Backoff, func(qCtx context.Context, tx pgx.Tx, st lockedTask) (domain.AckOutcome, error) {
 		if len(result) > 0 && !json.Valid(result) {
 			return domain.AckOutcome{}, invalidResult()
 		}
-		if len(result) > maxResultDBBytes {
+		if len(result) > limit {
 			return domain.AckOutcome{}, resultTooLarge()
 		}
 		if err := execOne(qCtx, tx, finishAttemptSQL, uuidToPG(taskID), uuidToPG(token), string(domain.AttemptOutcomeSucceeded), nil, nil); err != nil {
@@ -276,7 +298,11 @@ func (s *Store) FailTask(ctx context.Context, p FailParams) (domain.AckOutcome, 
 		if err := domain.ValidateErrorCode(p.ErrorCode); err != nil {
 			return domain.AckOutcome{}, err
 		}
-		if err := domain.ValidateErrorMessage(p.ErrorMessage, 1024); err != nil {
+		maxMsg := domain.MaxErrorMessageBytes
+		if p.MaxErrorMessageBytes > 0 && p.MaxErrorMessageBytes < maxMsg {
+			maxMsg = p.MaxErrorMessageBytes
+		}
+		if err := domain.ValidateErrorMessage(p.ErrorMessage, maxMsg); err != nil {
 			return domain.AckOutcome{}, err
 		}
 		if err := execOne(qCtx, tx, finishAttemptSQL, uuidToPG(p.TaskID), uuidToPG(p.LeaseToken), string(outcome), p.ErrorCode, msg); err != nil {
@@ -623,7 +649,7 @@ func invalidResult() error {
 }
 
 func resultTooLarge() error {
-	return &domain.ValidationError{Field: "result", Code: "result_too_large", Message: "result exceeds the stored size limit"}
+	return &domain.ValidationError{Field: "result", Code: "result_too_large", Message: "result exceeds the maximum allowed size"}
 }
 
 func utcPtr(t *time.Time) {
