@@ -94,6 +94,15 @@ type Report struct {
 	Env            map[string]string `json:"environment"`
 }
 
+// apiClient opens a fresh connection per request. With keep-alive, the
+// transport can dial a spare connection that never sends a request; the
+// server then waits for it during graceful shutdown, and a CI run timed out
+// that way.
+var apiClient = &http.Client{
+	Timeout:   15 * time.Second,
+	Transport: &http.Transport{DisableKeepAlives: true},
+}
+
 type harness struct {
 	t        *testing.T
 	ctx      context.Context
@@ -289,7 +298,7 @@ func (h *harness) startServer(label string) {
 	h.server = h.start(label, filepath.Join(h.bin, "flowcore"), h.serverEnv())
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		resp, err := http.Get("http://" + h.addr + "/health/ready")
+		resp, err := apiClient.Get("http://" + h.addr + "/health/ready")
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -438,7 +447,7 @@ func (h *harness) submitJobs() []string {
 			h.report.Expected[kind]++
 		}
 		body, _ := json.Marshal(map[string]any{"idempotency_key": fmt.Sprintf("m01-%s-%d", h.dbName, j), "tasks": tasks})
-		resp, err := http.Post("http://"+h.addr+"/v1/jobs", "application/json", bytes.NewReader(body))
+		resp, err := apiClient.Post("http://"+h.addr+"/v1/jobs", "application/json", bytes.NewReader(body))
 		if err != nil {
 			h.t.Fatalf("submit job %d: %v", j, err)
 		}
@@ -640,7 +649,7 @@ func (h *harness) reconcileAPI(jobs []string) {
 		h.expectCleanExit(h.server)
 	}()
 	for _, id := range jobs {
-		resp, err := http.Get("http://" + h.addr + "/v1/jobs/" + id)
+		resp, err := apiClient.Get("http://" + h.addr + "/v1/jobs/" + id)
 		if err != nil {
 			h.check("API job counts match SQL", false, "GET job %s: %v", id, err)
 			continue
