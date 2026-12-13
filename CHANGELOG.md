@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 04 Stage 0 — Repair `main` and adopt the Phase 04 plan
+
+- Moved Go toolchain to `1.27.5` (`go.mod`, CI) for the 2026-12-08 Go security release; pinned `govulncheck` to `v1.11.0` (`CI-001`).
+- Rewrote `docs/STATUS.md` as the single status record (PRs #26–#28 merged 2026-12-13); corrected stale "pending push / open" statements in README, REQUIREMENTS, TEST_PLAN, TECHNICAL_DEBT, SECURITY_MODEL.
+- Added `docs/phases/PHASE_04.md` (worker execution engine specification, owner decisions, implementation plan). No Phase 04 code yet.
+- Recorded `CI-001` and `TEST-001` in `docs/DEFECTS.md`.
+
 ### Phase 03 — Durable job management (`feat/durable-job-management`)
 
 - Added bounded resource and pagination limits configuration (`internal/config/limits.go`, `.env.example`) for `FLOWCORE_MAX_REQUEST_BODY_BYTES` (`16 MiB` default, `1024..64 MiB`), `FLOWCORE_MAX_TASKS_PER_JOB` (`5000` default, `1..10000`), `FLOWCORE_MAX_TASK_PAYLOAD_BYTES` (`65536`), `FLOWCORE_MAX_IDEMPOTENCY_KEY_BYTES` (`256`), `FLOWCORE_MAX_TASK_TYPE_BYTES` (`128`), `FLOWCORE_DEFAULT_PAGE_LIMIT` (`100`), and `FLOWCORE_MAX_PAGE_LIMIT` (`200` default, `1..1000`).

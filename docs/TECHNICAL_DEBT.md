@@ -2,8 +2,8 @@
 
 ## Resolved in Phase 01, Phase 02 & Phase 03
 
-- ~~Temporary Go 1.23 module minimum~~: Resolved (`go.mod` and `.github/workflows/ci.yml` pinned to `go 1.27.4`).
-- ~~PostgreSQL Compose and CI unverified~~: Resolved for Phase 01 (PR #26 CI `47243796444` @ `665d1fa`) and Phase 02 (PR #27 CI `48034570204` @ `4f84797`). Phase 03 adds `scripts/phase03-ci-integration.sh` and `scripts/phase03-demo.{sh,ps1}` (remote Phase 03 CI run pending push of `feat/durable-job-management`).
+- ~~Temporary Go 1.23 module minimum~~: Resolved (`go.mod` and `.github/workflows/ci.yml` pinned to `go 1.27.5`; moved from `1.27.4` on 2026-12-13 for the Go 1.27.5 security release, see `CI-001` in `DEFECTS.md`).
+- ~~PostgreSQL Compose and CI unverified~~: Resolved for Phase 01 (PR #26 CI `47243796444` @ `665d1fa`) and Phase 02 (PR #27 CI `48034570204` @ `4f84797`). Phase 03 (PR #28 CI `48322542180`).
 - ~~HTTP request body size limits & pagination caps missing~~: Resolved for Phase 03 endpoints (`internal/config/limits.go`, `http.MaxBytesReader` `413`, `LimitsConfig` validation bounds).
 
 ## Remaining / deferred technical debt
@@ -20,7 +20,7 @@
    - `api.NewServerHandler` and `api.NewHandler` accept a single `api.ReadinessChecker` (`*postgres.Store` in `cmd/flowcore`). When Phase 04 introduces `internal/engine` or background lease-expiry sweepers, extend or compose `ReadinessChecker` if engine-specific readiness preconditions are required.
 6. **Authentication, authorization, and tenant isolation**:
    - Deliberately deferred for the loopback-only prototype (ADR-010); must be implemented before any non-local or multi-tenant deployment.
-7. **Remote CI execution for Phase 03 (`feat/durable-job-management`)**:
-   - Local tests (`244` integration tests + unit + 22-step acceptance + benchmarks) passed at `d3f6806`, and `.github/workflows/ci.yml` invokes `scripts/phase03-ci-integration.sh`; remote GitHub Actions CI run URLs are pending push of the Phase 03 PR.
+7. **Pinned CI tooling**:
+   - `govulncheck` was run as `@latest`, so CI results changed without code changes (`CI-001`). It is now pinned (`v1.11.0`); bump it deliberately and treat new findings as defects.
 8. **Licensing and toolchain distribution policy**:
    - Open pending owner decision (ADR-011); no public distribution release exists.

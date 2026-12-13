@@ -1,32 +1,34 @@
-# Status — December 9, 2026
+# Status — December 13, 2026
 
-## Branch stack & milestone summary
+This file is the single authoritative status record. Other documents link here instead of restating merge or CI state.
 
-- **Phase 00 (Scaffold, `main` @ `c58193e`)**: PR #1 merged (`cmd/flowcore` loopback HTTP scaffold, `internal/config/config.go`, `internal/api/health.go`, CI workflow).
-- **Phase 01 (PostgreSQL schema & migrations, `feat/postgres-foundation` @ `665d1fa`, PR #26, OPEN)**: Schema (`migrations/0001_execution.sql`), transactional `psql` migration runner (`migrations/migrate.go`, `cmd/migrate`), integration tests, and Compose CI (`scripts/postgres-integration.sh`). GitHub Actions CI passed at run `47243796444`.
-- **Phase 02 (PostgreSQL connectivity, readiness & graceful shutdown, `feat/database-connectivity` @ `4f84797`, PR #27, OPEN, stacked on `665d1fa`)**:
-  - `internal/config/db.go`, `internal/store/postgres/{pool,schema,health,errors}.go`, `internal/api/health.go`, `cmd/flowcore/main.go`, `scripts/phase02-demo.{sh,ps1}`, `scripts/phase02-ci-integration.sh`.
-  - GitHub Actions CI passed at run `48034570204` across `verify (ubuntu-latest)`, `verify (windows-latest)`, and `PostgreSQL integration`.
-- **Phase 03 (Durable job management, `feat/durable-job-management`, stacked on `4f84797`, local commit `d3f6806`; remote PR/CI pending push)**:
-  - **Config & limits (`internal/config/limits.go`, `.env.example`)**: `LimitsConfig`, `DefaultLimitsConfig`, `LoadLimitsConfig`, `LoadLimitsConfigFrom`, `Validate`, `LogValue`/`LogAttrs` for all 7 `FLOWCORE_MAX_*` / `FLOWCORE_DEFAULT_PAGE_LIMIT` bounds.
-  - **Domain & canonical fingerprinting (`internal/domain/`)**: `UUID` (`ParseUUID`, `NewUUIDv4`, monotonic RFC 9562 `NewUUIDv7` / `NewBatchUUIDv7`), `CanonicalizeJSON` (NUL-byte/invalid-UTF-8 rejection, `json.Number`, sorted keys), `EstimatePGJSONBTextBytes`, length-prefixed SHA-256 `ComputeRequestFingerprint`, `NormalizeAndValidateSubmission`, `ValidateTaskListQuery`, `DeriveJobStatus` (including `partially_failed`), `ComputeProgressPercent`, `ValidateTaskCounts`, `ValidationError`.
-  - **PostgreSQL job store (`internal/store/postgres/jobs.go`, `errors.go`)**: `ErrIdempotencyConflict`, `ErrJobNotFound`, `CreateJob` (`READ COMMITTED` tx + `ON CONFLICT (idempotency_key) DO NOTHING` + `unnest` batch insert), `GetJobProgress` (single `LEFT JOIN` aggregate query), and `ListJobTasks` (5-status `UNION ALL Merge Append` keyset pagination over `tasks_job_status_idx`, omitting `payload` and `lease_token`).
-  - **HTTP API & wiring (`internal/api/jobs.go`, `errors.go`, `cmd/flowcore/main.go`)**: `NewServerHandler` mounting `/health/*` + `POST /v1/jobs`, `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/tasks`, `X-Request-Id` correlation, `415`/`413`/`400`/`404`/`409`/`500`/`503` structured `APIErrorResponse` envelope, and structured `slog` request logging.
-  - **Tooling, CI, benchmarks & acceptance (`scripts/phase03-demo.{sh,ps1}`, `scripts/phase03-ci-integration.sh`, `.github/workflows/ci.yml`, `cmd/flowcore/phase03_acceptance_test.go`)**: 22-step compiled binary + PostgreSQL outage/restart acceptance, `EXPLAIN (ANALYZE, BUFFERS)` verification, and Go store + live HTTP persistence benchmarks.
+## Merged on `main`
 
-## Verification status (`feat/durable-job-management`)
+| Phase | Scope | PR | Merge commit | Pre-merge CI |
+|---|---|---|---|---|
+| 00 | Repository scaffold | #1 | `c58193e` | passed |
+| 01 | PostgreSQL schema & transactional migrations | #26 | `61744fb` (2026-12-13) | run `47243796444` passed |
+| 02 | Pool connectivity, readiness, graceful shutdown | #27 | `78380f9` (2026-12-13) | run `48034570204` passed |
+| 03 | Durable job submission, idempotency, progress, task pagination | #28 | `cb4eec7` (2026-12-13) | run `48322542180` passed (all three jobs, 2026-12-09) |
 
-- **Local verification (passed at `d3f6806`)**:
-  - `gofmt -l .`, `go vet ./...`, `go test -count=1 ./...`, `go build ./...`, `go test -tags=integration -run='^$' ./...`
-  - `go test -tags=integration -p 1 -count=1 -v ./internal/store/postgres ./internal/api ./cmd/flowcore`: **`244` PASS, `0` SKIP**.
-  - `go test -tags=integration -count=1 -v ./migrations`: **PASS (`0` skips)** on fresh PostgreSQL `18.6` cluster.
-  - Real PostgreSQL `18.6` (`windows/amd64`, Go `1.27.4`) 22-step compiled binary + `pg_ctl` stop/start persistence verification, `EXPLAIN (ANALYZE, BUFFERS)` plans, and Section 11 persistence benchmarks (`docs/BENCHMARKS.md`).
-- **Remote GitHub Actions CI**:
-  - PR #26 (`feat/postgres-foundation` @ `665d1fa`): CI passed at run `47243796444` (OPEN).
-  - PR #27 (`feat/database-connectivity` @ `4f84797`): CI passed at run `48034570204` across `verify (ubuntu-latest)`, `verify (windows-latest)`, and `PostgreSQL integration` (OPEN).
-  - `feat/durable-job-management`: **remote PR/CI pending push** (`scripts/phase03-ci-integration.sh` is wired in `.github/workflows/ci.yml` and ready to run on push).
+The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 
-## Not yet implemented (deferred to Phase 04+)
+## Post-merge CI
 
-- `SKIP LOCKED` worker claiming (`POST /v1/workers/claim`), task lease heartbeats (`POST /v1/tasks/{id}/heartbeat`), completion/failure endpoints (`POST /v1/tasks/{id}/complete`, `POST /v1/tasks/{id}/fail`), lease-expiry sweeper, bounded retry/backoff scheduler, `internal/engine`, `cmd/worker`, and the two-worker / 1,000-task execution acceptance gate.
-- Phase 03 benchmarks measure **durable job/task persistence throughput only** — worker execution throughput (`tasks/sec` completed) is not yet implemented or measured.
+- Run `49068672334` (merge of #26): passed.
+- Runs `49068738213` (merge of #27) and `49068948534` (merge of #28): **failed**. In `49068738213`, `verify (ubuntu-latest)` failed with `govulncheck` reporting reachable Go standard-library `net/http` / HTTP/2 vulnerabilities in Go `1.27.4`; `verify (windows-latest)` was cancelled by fail-fast. Recorded as defect `CI-001`.
+- Fix (Phase 04 Stage 0): Go `1.27.5` (security release of 2026-12-08) in `go.mod` and CI, and `govulncheck` pinned to `v1.11.0` instead of `@latest`. Update this section with the passing `main` run ID once CI is green.
+
+## Implemented and tested
+
+- Schema `0001_execution.sql`, transactional `psql` migration runner with advisory lock and checksum ledger.
+- `pgxpool` store, Option B non-blocking startup, `/health/live`, `/health/ready` with schema/privilege/ledger verification, ordered graceful shutdown.
+- `POST /v1/jobs` (commit-before-ack, concurrency-safe idempotency), `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/tasks` (keyset pagination).
+
+## Not implemented
+
+Worker task claiming, leases and heartbeats, fencing checks, retries, lease-expiry recovery, worker processes, Go SDK, and the two-worker / 1,000-task M01 acceptance gate. These are Phase 04: see [phases/PHASE_04.md](phases/PHASE_04.md).
+
+## Known test-environment requirement
+
+Store integration test `TestPhase03_CreateJobAtomic100And1000Tasks` uses `max(bytea)`, which exists only in PostgreSQL 18+. Integration tests therefore require PostgreSQL 18 (CI uses `postgres:18.7`). Recorded as `TEST-001`.

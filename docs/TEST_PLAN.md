@@ -65,7 +65,7 @@ Verified both in GitHub Actions CI (PR #27 @ `4f84797`, run `48034570204` across
 
 ---
 
-## Phase 03 — Durable job management (`feat/durable-job-management`, local commit `d3f6806`; remote CI pending push)
+## Phase 03 — Durable job management (PR #28, merged `cb4eec7`; PR CI `48322542180` passed)
 
 ### Unit tests (no DB required — all passing on `go test -count=1 ./...`)
 

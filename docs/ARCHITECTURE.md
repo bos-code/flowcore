@@ -1,8 +1,8 @@
 # Architecture
 
-## Current Phase 03 architecture (`feat/durable-job-management`)
+## Current architecture (Phases 00–03, merged on `main`)
 
-FlowCore is a single Go `1.27.4` module (`github.com/bos-code/flowcore`) using `github.com/jackc/pgx/v5` (`v5.13.0`) and `github.com/jackc/puddle/v2` (`v2.2.3`) for runtime PostgreSQL connectivity and durable job/task persistence, alongside a `psql`-backed schema migration CLI.
+FlowCore is a single Go `1.27.5` module (`github.com/bos-code/flowcore`) using `github.com/jackc/pgx/v5` (`v5.13.0`) and `github.com/jackc/puddle/v2` (`v2.2.3`) for runtime PostgreSQL connectivity and durable job/task persistence, alongside a `psql`-backed schema migration CLI.
 
 ### Implemented package layout
 
