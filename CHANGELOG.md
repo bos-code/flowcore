@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Phase 04 P5 — Go SDK and worker (`feat/phase04-go-sdk-worker`)
+
+- Added `sdk/go/flowcore`: `Client` for the worker endpoints and `Worker` with a handler registry. Plain errors are retryable, `Permanent(err)` is not, and a panic is reported as retryable `handler_panic`. The worker claims only up to its free slots, heartbeats each task, cancels a handler on `lease_lost` without acking, retries acks on network and 5xx errors until the lease would expire (relying on server replay), and turns `result_too_large` or `invalid_result` into a permanent fail.
+- Shutdown: stop claiming, keep heartbeating, wait up to the drain timeout (default 25s), then cancel handlers and report retryable `worker_shutdown`. Heartbeats stop at that cancel, so a handler that ignores it cannot hold its lease; the sweeper recovers the task.
+- Hardening: the client never follows redirects (the token stays on the configured host), rejects base URLs with a query, fragment or user info, and sizes the claim response limit to the batch. A rejected claim (any non-retryable 4xx) stops `Run` with that error. A failed heartbeat is retried after a quarter interval. A fail rejected for message length is resent with a 64-byte message. Worker IDs that contain the token and task types with surrounding spaces are rejected.
+- Added `cmd/worker` with synthetic handlers only (`synthetic.noop`, `sleep`, `flaky`, `permanent_fail`, `effect`) and `internal/testkit/effects`, a test-only effect store with one file per task ID.
+- SDK unit tests against an `httptest` server, and an integration test with two workers against the real API, store and sweeper.
+
 ### Phase 04 P4 — Lease sweeper (`feat/phase04-engine-sweeper`)
 
 - Added `internal/engine`: a sweeper that calls `SweepExpiredLeases` every `FLOWCORE_SWEEP_INTERVAL` (±20% jitter) in batches of `FLOWCORE_SWEEP_BATCH`, repeating within a tick while batches come back full. A sweep error is logged by reason only and retried on the next tick.

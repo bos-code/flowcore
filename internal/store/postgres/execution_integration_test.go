@@ -675,7 +675,9 @@ GRANT SELECT, INSERT, UPDATE ON flowcore.jobs, flowcore.tasks, flowcore.task_att
 		t.Fatalf("VerifySchema with runtime grants: %v", err)
 	}
 	seedTasks(t, s, 3)
-	cs, err := s.ClaimTasks(ctx, postgres.ClaimParams{WorkerID: "w", TaskTypes: synth, MaxTasks: 3, LeaseDuration: 50 * time.Millisecond})
+	// The lease must outlast the claim plus two heartbeat round trips on a
+	// slow runner; a 50ms lease let cs[1] expire before its heartbeat.
+	cs, err := s.ClaimTasks(ctx, postgres.ClaimParams{WorkerID: "w", TaskTypes: synth, MaxTasks: 3, LeaseDuration: time.Second})
 	if err != nil || len(cs) != 3 {
 		t.Fatalf("ClaimTasks = %d, %v", len(cs), err)
 	}
@@ -691,7 +693,7 @@ GRANT SELECT, INSERT, UPDATE ON flowcore.jobs, flowcore.tasks, flowcore.task_att
 	if _, err := s.FailTask(ctx, postgres.FailParams{TaskID: cs[1].TaskID, LeaseToken: cs[1].LeaseToken, Retryable: true, ErrorCode: "x", ErrorMessage: "y", Backoff: noDelay}); err != nil {
 		t.Fatalf("FailTask: %v", err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(1200 * time.Millisecond)
 	if n, err := s.SweepExpiredLeases(ctx, 10, noDelay); err != nil || n != 1 {
 		t.Fatalf("SweepExpiredLeases = %d, %v", n, err)
 	}

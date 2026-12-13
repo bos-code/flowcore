@@ -146,6 +146,7 @@ run_integration_pkg ./internal/store/postgres
 run_integration_pkg ./internal/api
 run_integration_pkg ./internal/engine
 run_integration_pkg ./cmd/flowcore
+run_integration_pkg ./cmd/worker
 
 printf '==> Building flowcore and migrate for outage/restart recovery check\n'
 go build -o "$WORK_DIR/flowcore" ./cmd/flowcore

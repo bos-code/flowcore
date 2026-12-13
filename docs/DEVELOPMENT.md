@@ -66,6 +66,21 @@ Run the automated Phase 02 operator demo (starts an isolated Compose project on 
   powershell -ExecutionPolicy Bypass -File scripts/phase02-demo.ps1
   ```
 
+## Synthetic worker (`cmd/worker`, Phase 04)
+
+`cmd/worker` runs the Go SDK with synthetic handlers for tests and demos. It reads:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FLOWCORE_API_URL` | `http://127.0.0.1:8080` | FlowCore API base URL |
+| `FLOWCORE_WORKER_TOKEN` | required | Same shared token as `cmd/flowcore` |
+| `FLOWCORE_WORKER_ID` | `<hostname>-<pid>-<random>` | Shown in attempt history |
+| `FLOWCORE_WORKER_CONCURRENCY` | `4` | Tasks run at once (1..256) |
+| `FLOWCORE_WORKER_DRAIN_TIMEOUT` | `25s` | Wait for in-flight tasks on SIGINT/SIGTERM |
+| `FLOWCORE_EFFECT_DIR` | unset | Enables `synthetic.effect`; one file per task ID |
+
+Payloads: `{"ms": n}` waits before acting (`sleep`, `flaky`, `effect`); `{"fail_attempts": n}` makes `flaky` fail attempts 1..n.
+
 ## Integration testing (real PostgreSQL 18 required)
 
 Integration tests fail immediately (never skip) if `FLOWCORE_INTEGRATION_TEST=1` or PostgreSQL configuration is missing:
