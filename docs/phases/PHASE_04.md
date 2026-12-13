@@ -114,10 +114,10 @@ Request `{ "lease_token": "…", "retryable": true, "error_code": "upstream_time
 → `200 { "status": "retry_wait" | "failed", "attempt": n, "next_run_at": "…|null", "replayed": false }`.
 
 ### 5.5 `GET /v1/tasks/{task_id}/attempts`
-Returns attempt history (number, worker_id, outcome, started/finished, heartbeat_at, error_code, error_message). Never returns tokens.
+Requires the worker token (§10), because `error_message` is handler-written text that may hold sensitive details. Returns attempt history (number, worker_id, outcome, started/finished, heartbeat_at, error_code, error_message). Never returns tokens.
 
 ### 5.6 Acknowledgement idempotency (lost-response safety)
-If `complete`/`fail` arrives with a token whose attempt is already finished **with the same outcome class**, the server returns the recorded outcome with `"replayed": true` and changes nothing. A different outcome for a finished attempt → `409 attempt_already_finished`. This lets the SDK retry an ack after a network error without double-applying it (EXECUTION_MODEL.md).
+If `complete`/`fail` arrives with a token whose attempt **belongs to the same `task_id`** and is already finished **with the same outcome class**, the server returns the recorded outcome with `"replayed": true` and changes nothing. A different outcome for a finished attempt → `409 attempt_already_finished`. A token whose attempt belongs to another task → `409 lease_lost` (never a replay). This lets the SDK retry an ack after a network error without double-applying it (EXECUTION_MODEL.md).
 
 ### 5.7 Error codes added
 `unauthorized` (401, missing or wrong worker token), `invalid_worker_id`, `invalid_task_types`, `invalid_lease_token`, `lease_lost` (409), `attempt_already_finished` (409), `task_not_found` (404), `result_too_large` (400), plus existing `database_unavailable`/`database_timeout`/`shutting_down` (503). Store fencing failures are application sentinels and never affect `/health/ready` (same rule as `ErrJobNotFound`).
@@ -133,7 +133,10 @@ ALTER TABLE flowcore.task_attempts
   ADD COLUMN error_code text CHECK (error_code IS NULL OR octet_length(error_code) BETWEEN 1 AND 64),
   ADD COLUMN error_message text CHECK (error_message IS NULL OR octet_length(error_message) <= 1024),
   ADD CONSTRAINT task_attempts_error_only_on_failure
-    CHECK (error_code IS NULL OR outcome IN ('retryable_failure','permanent_failure','lease_expired'));
+    CHECK ((error_code IS NULL AND error_message IS NULL)
+           OR outcome IN ('retryable_failure','permanent_failure','lease_expired')),
+  ADD CONSTRAINT task_attempts_message_needs_code
+    CHECK (error_message IS NULL OR error_code IS NOT NULL);
 ALTER TABLE flowcore.tasks
   ADD COLUMN result jsonb CHECK (result IS NULL OR octet_length(result::text) <= 65536),
   ADD CONSTRAINT tasks_result_only_on_success CHECK (result IS NULL OR status = 'succeeded');
@@ -184,8 +187,8 @@ Zero rows → `lease_lost`.
 ### 6.5 Complete / Fail (one transaction each)
 1. `SELECT … FROM flowcore.tasks WHERE id=$1 FOR UPDATE`.
 2. If `status='running' AND lease_token=$2 AND lease_expires_at > clock_timestamp()`: apply the transition below and update the matching `task_attempts` row (`outcome`, `finished_at`, error fields).
-3. Else look up `task_attempts WHERE token=$2`: finished with same outcome class → replay (`replayed: true`, no writes); otherwise `lease_lost` / `attempt_already_finished`.
-4. If the lease is expired but not yet swept, the same transaction performs the expiry transition (§7, "lease expired") before returning `lease_lost`, so late acks never leave a dead lease behind.
+3. Else look up `task_attempts WHERE token=$2 AND task_id=$1` (a token from another task never replays): finished with same outcome class → replay (`replayed: true`, no writes); otherwise `lease_lost` / `attempt_already_finished`.
+4. If the lease is expired but not yet swept, the same transaction performs the expiry transition (§7, "lease expired") and **commits it**, then the store returns `lease_lost`. The store must not use a deferred rollback on this path (commit first, return the sentinel after), so late acks never leave a dead lease behind. The stale worker's result is discarded.
 
 Transitions: `complete` → `succeeded`, `finished_at`, `result`, clear lease. `fail retryable` with attempts left → `retry_wait`, `next_run_at = clock_timestamp() + backoff`, clear lease. `fail` non-retryable, or retryable with `attempt_count = max_attempts` → `failed`, `finished_at`, clear lease. Backoff delay is computed in Go (`domain.Backoff(attempt, policy, rng)`) and passed as an interval so tests can inject a deterministic RNG.
 
@@ -212,7 +215,7 @@ Add `SET LOCAL statement_timeout` (= `QueryTimeout`) inside claim/ack/sweep tran
 | running | lease expired (sweeper or late ack) | `lease_expires_at < now` | retry_wait if n < max, else failed |
 | succeeded / failed | anything | — | unchanged (terminal) |
 
-Guarantees Phase 04 must prove: (G1) no task is `running` under two live attempts; (G2) every terminal task has exactly `attempt_count` attempt rows and exactly one non-`running` final outcome per attempt; (G3) `attempt_count <= max_attempts` always (DB-enforced); (G4) a stale token can never change task state; (G5) no ack is returned before commit; (G6) every task eventually reaches a terminal state if at least one worker for its type keeps running and the DB is available (liveness, bounded by `max_attempts × (lease + backoff cap)`).
+Guarantees Phase 04 must prove: (G1) no task is `running` under two live attempts; (G2) every terminal task has exactly `attempt_count` attempt rows and exactly one non-`running` final outcome per attempt; (G3) `attempt_count <= max_attempts` always (DB-enforced); (G4) a stale token can never change task state; (G5) no ack is returned before commit; (G6) every task eventually reaches a terminal state if at least one worker for its type keeps running, the DB is available, **and handlers return** (liveness, bounded by `max_attempts × (lease + backoff cap)` plus handler run time). A handler that hangs while its worker stays healthy keeps heartbeating and holds its lease and slot indefinitely; Phase 04 does not bound that (per-task timeouts are M02, D8), and F12 records it.
 Not guaranteed: that a handler runs once; that a stale worker stops its external side effects (fencing protects FlowCore state only, RELIABILITY.md).
 
 ## 8. Go SDK and worker lifecycle
@@ -235,7 +238,7 @@ err := w.Run(ctx) // returns after graceful drain
 | # | Scenario | Expected |
 |---|---|---|
 | F1 | Worker killed (`SIGKILL`) mid-handler | Lease expires; sweeper moves task to retry_wait/failed; another worker re-runs it; attempt marked `lease_expired` |
-| F2 | Worker paused (`SIGSTOP`) past lease, then resumed | Its heartbeat/ack gets `409 lease_lost`; task state unaffected; effect store may show a duplicate *attempt* but not a duplicate *effect* (handler uses task_id idempotency) |
+| F2 | Worker paused (`SIGSTOP`) past lease, then resumed | Its heartbeat/ack gets `409 lease_lost`; if the sweeper has not run yet, that ack request commits the expiry transition (§6.5 step 4), otherwise nothing changes; the stale worker's result never applies; effect store may show a duplicate *attempt* but not a duplicate *effect* (handler uses task_id idempotency) |
 | F3 | Ack committed but response lost | SDK retries; server replays recorded outcome (`replayed: true`); no double transition |
 | F4 | API server restart during load | Workers see connection errors, back off, resume; in-flight leases either heartbeat successfully after restart or expire and are recovered |
 | F5 | PostgreSQL outage during claim/ack | 503 `database_unavailable`; no partial attempt rows (single tx); recovery after DB returns |
@@ -245,10 +248,11 @@ err := w.Run(ctx) // returns after graceful drain
 | F9 | Clock skew on worker host | No effect: all deadlines from DB clock |
 | F10 | Unknown task type on a worker | Never claimed by that worker (claim filters by registered types) |
 | F11 | Oversized result / error | `400 result_too_large`; task stays running; SDK converts to `fail permanent error_code="result_too_large"` |
+| F12 | Handler hangs, worker healthy | Known limit: heartbeat keeps the lease, task stays `running`, slot stays busy. Documented, tested to show the behaviour, fixed by M02 timeouts (D8) |
 
 ## 10. Security
 
-- Loopback-only listener stays (ADR-010). Decision D3: worker endpoints (`/v1/workers/*`, `POST /v1/tasks/*`) require `Authorization: Bearer <FLOWCORE_WORKER_TOKEN>`. The token is required configuration when worker endpoints are enabled, must be ≥32 bytes, is compared in constant time (`crypto/subtle`), is never logged (redacted like the DSN), and a missing/invalid token returns `401 unauthorized` before any database access. Job submission and read endpoints keep their Phase 03 behaviour (no auth) in Phase 04; `GET /v1/tasks/{id}/attempts` is a read endpoint and follows them.
+- Loopback-only listener stays (ADR-010). Decision D3: worker endpoints (`/v1/workers/*`, `POST /v1/tasks/*`) require `Authorization: Bearer <FLOWCORE_WORKER_TOKEN>`. The token is required configuration when worker endpoints are enabled, must be ≥32 bytes, is compared in constant time (`crypto/subtle`), is never logged (redacted like the DSN), and a missing/invalid token returns `401 unauthorized` before any database access. Job submission and the Phase 03 read endpoints keep their Phase 03 behaviour (no auth) in Phase 04. `GET /v1/tasks/{id}/attempts` is new and requires the worker token, because it returns handler-written `error_message` text.
 - Lease tokens are bearer capabilities: returned only by claim, never logged, never in read APIs, compared exactly in SQL.
 - Payloads and results never logged; result/error sizes bounded in API, domain, and DB.
 - Worker concurrency and claim batch capped server-side and client-side; HTTP body cap applies to ack endpoints (default far below 16 MiB, e.g. 128 KiB *target*).
@@ -276,7 +280,7 @@ One PR per stage (or 0 separate, 1–2 together), each green before the next, fo
 Backoff bounds and jitter distribution (deterministic RNG); config bounds; validation of claim/ack bodies; SDK: handler registry, permanent vs retryable, panic recovery, heartbeat cancel on `lease_lost`, ack retry + replay handling, drain timeout.
 
 ### 12.2 Store integration (real PostgreSQL, zero skips)
-Each transition in §7 incl. guards; stale token on heartbeat/complete/fail; replayed ack; expired lease on late ack; exhausted retries; permanent failure; `next_run_at` not yet reached is not claimed; type filter; `max_tasks` honoured; DB outage mid-transaction leaves no orphan attempt; least-privilege role can run all statements.
+Each transition in §7 incl. guards; stale token on heartbeat/complete/fail; replayed ack; a finished token from task A sent to task B returns `lease_lost`, not a replay; expired lease on late ack is committed as recovered after `lease_lost` is returned; `error_message` rejected by the DB on running/succeeded attempts; `GET /v1/tasks/{id}/attempts` returns 401 without the worker token; exhausted retries; permanent failure; `next_run_at` not yet reached is not claimed; type filter; `max_tasks` honoured; DB outage mid-transaction leaves no orphan attempt; least-privilege role can run all statements.
 
 ### 12.3 Concurrency
 - 16 goroutines × 1,000 tasks claiming concurrently: each task claimed exactly once per attempt; `count(*) FROM task_attempts WHERE outcome='running'` per task ≤ 1 at every sample.
@@ -324,7 +328,7 @@ The owner approved D1 explicitly and delegated D2–D9 to the recommendations be
 | D1 | Stage 0 first: Go 1.27.5, pinned govulncheck, status-doc correction | **Approved by owner** |
 | D2 | Worker transport | HTTP only; workers hold no database credentials |
 | D3 | Worker endpoint auth | Single shared `FLOWCORE_WORKER_TOKEN` bearer token (§10) |
-| D4 | Ack after lease expiry | Rejected with `409 lease_lost`; the same transaction recovers the task (§6.5 step 4) |
+| D4 | Ack after lease expiry | Rejected with `409 lease_lost`; the same transaction recovers the task and commits before returning (§6.5 step 4) |
 | D5 | Results | Small JSON result (API cap 16 KiB, DB cap 64 KiB) plus per-attempt error code/message only; application owns all other output |
 | D6 | Defaults | Lease 30 s, heartbeat 10 s, 3 attempts, backoff base 1 s with full jitter capped at 60 s, sweep every 5 s; all configurable, revisited with Stage 7 data |
 | D7 | Performance gate | Targets in §13 item 6, treated as targets until measured |
