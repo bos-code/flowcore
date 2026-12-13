@@ -2,9 +2,16 @@
 
 ## Unreleased
 
+### Phase 04 P2 — Store execution queries (`feat/phase04-store-execution`)
+
+- Added `internal/store/postgres/execution.go`: `ClaimTasks`, `Heartbeat`, `CompleteTask`, `FailTask`, `SweepExpiredLeases`, `ListTaskAttempts`, with sentinels `ErrTaskNotFound`, `ErrLeaseLost`, `ErrAttemptAlreadyFinished`. Every execution transaction is `READ COMMITTED` with `SET LOCAL statement_timeout` equal to the query timeout.
+- Claim reads each task type through `tasks_claim_idx` with its own `LIMIT` (`LATERAL`), so a claim no longer depends on backlog size (plan in `docs/DATABASE.md`).
+- Acks: live lease applies the transition; expired-but-unswept lease is recovered and committed, then `lease_lost`; a finished token replays only for the same task and the same outcome class.
+- Store integration and concurrency tests (`execution_integration_test.go`), including a mid-claim connection drop and a least-privilege runtime role. Not wired to HTTP yet (P3).
+
 ### Phase 04 P1 — Schema and execution configuration (`feat/phase04-schema-config`)
 
-- Added migration `0002_execution_results.sql` (attempt heartbeat/lease/error columns, task `result`, failure-only and success-only constraints).
+- Added migration `0002_execution_results.sql` (attempt heartbeat/lease/error columns, task `result`, failure-only and success-only constraints, all named and added `NOT VALID` so no validation scan runs under the migration lock).
 - Added `internal/config/execution.go` (`FLOWCORE_LEASE_DURATION`, `FLOWCORE_HEARTBEAT_INTERVAL`, `FLOWCORE_RETRY_BACKOFF_BASE`, `FLOWCORE_RETRY_BACKOFF_CAP`, `FLOWCORE_SWEEP_INTERVAL`, `FLOWCORE_SWEEP_BATCH`, `FLOWCORE_CLAIM_MAX_BATCH`, `FLOWCORE_MAX_TASK_RESULT_BYTES`, `FLOWCORE_MAX_ERROR_MESSAGE_BYTES`, `FLOWCORE_WORKER_TOKEN`). Not wired into `cmd/flowcore` yet (P3/P4).
 - Added `internal/domain/execution.go`: attempt outcomes, worker ID / error code / error message validation, full-jitter backoff with injectable RNG.
 - ADR-005, 006, 008 and 014 Accepted; added ADR-035 (HTTP workers and shared worker token).

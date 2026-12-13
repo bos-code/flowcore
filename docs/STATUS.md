@@ -29,7 +29,8 @@ The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 
 ## In progress
 
-Phase 04 P1 (`feat/phase04-schema-config`): migration `0002_execution_results.sql`, `internal/config/execution.go`, domain attempt outcomes, worker/error validation and full-jitter backoff. No worker endpoints, store execution queries or SDK yet.
+- Phase 04 P1 (`feat/phase04-schema-config`, PR #30, in review): migration `0002_execution_results.sql`, `internal/config/execution.go`, domain attempt outcomes, worker/error validation and full-jitter backoff.
+- Phase 04 P2 (`feat/phase04-store-execution`, based on P1): store claim, heartbeat, complete, fail, sweep and attempt listing with integration and concurrency tests. No worker HTTP endpoints, engine sweeper or SDK yet.
 
 ## Not implemented
 

@@ -166,6 +166,41 @@ Additive and nullable with no defaults, so `ADD COLUMN` is catalog-only and no r
 - `tasks.result` (`jsonb`, ≤ 65536 bytes as text, `tasks_result_length`): allowed only on `succeeded` tasks (`tasks_result_only_on_success`). The API cap (`FLOWCORE_MAX_TASK_RESULT_BYTES`, default 16384) is lower.
 - A server built with `0002` reports `schema_incompatible` against a database migrated only to `0001`, and the reverse (`TestValidateLedgerPhase04Compatibility`). The upgrade from a `0001` database with rows is covered by `TestPostgresFoundation`.
 
+## Phase 04 execution queries (`internal/store/postgres/execution.go`)
+
+Every call runs in one `READ COMMITTED` transaction with `SET LOCAL statement_timeout` set to `FLOWCORE_DB_QUERY_TIMEOUT`. Lease times always come from the database clock.
+
+- **Claim**: one statement. For each requested task type, a `LATERAL` subquery reads `tasks_claim_idx` in `(next_run_at, id)` order with `LIMIT max_tasks FOR UPDATE SKIP LOCKED`; the outer query keeps the earliest `max_tasks`. It inserts one `running` attempt per row (`lease_expires_at = clock_timestamp() + lease`) and moves the task to `running`. Eligibility uses `next_run_at <= statement_timestamp()` so the bound is an index condition. With more than one type, rows locked for a type but cut by the outer `LIMIT` stay locked, unclaimed, until the transaction commits.
+- **Heartbeat**: one statement that extends the task lease only when status is `running`, the token matches and the lease has not expired, and copies the new expiry to the attempt.
+- **Complete / fail**: `SELECT ... FOR UPDATE` on the task, then one of: apply the transition (live lease); recover the expired lease and commit, then return `lease_lost`; replay a finished attempt of the same task and outcome class; or return `lease_lost` / `attempt_already_finished`.
+- **Sweep**: `SELECT ... FOR UPDATE SKIP LOCKED` on expired running tasks in `(lease_expires_at, id)` order with a batch `LIMIT` (`lease_expires_at < statement_timestamp()`, an index condition; a lease that expires during the statement waits for the next sweep), then two set-based updates over `unnest` arrays. Retry delays are computed in Go and passed as milliseconds.
+
+Plans below were captured on local PostgreSQL 16.15 with 100,000 queued tasks (75,000 of type `synthetic`, all due), `ANALYZE`d, `max_tasks = 32`. They are a plan check, not a benchmark; Phase 04 benchmarks (P7) run on the CI PostgreSQL 18 image.
+
+Single-statement `ORDER BY` over all types (rejected): `Seq Scan` on `tasks` → `Sort` (external merge, 2,944 kB on disk) → `LockRows` → `Limit`; 21.8 ms for 32 rows, growing with the backlog.
+
+Adopted claim (one type):
+
+```
+Limit -> Sort (quicksort 27kB) -> Nested Loop
+  -> Function Scan on unnest tt
+  -> Subquery Scan -> Limit -> LockRows
+     -> Index Scan using tasks_claim_idx on tasks
+          Index Cond: ((task_type = tt.task_type) AND (next_run_at <= statement_timestamp()))
+          Filter: (status = ANY ('{queued,retry_wait}'::text[]))
+Execution Time: 0.175 ms
+```
+
+Sweep:
+
+```
+Limit -> LockRows -> Index Scan using tasks_expired_lease_idx on tasks
+  Index Cond: (lease_expires_at < statement_timestamp())
+  Filter: (status = 'running'::text)
+```
+
+Heartbeat, complete and fail look tasks up by primary key and attempts by `(task_id, token)` through the `task_attempts.token` unique index.
+
 ## Migration runner (`migrations/migrate.go`, `cmd/migrate`)
 
 - **Ordering**: Embedded `*.sql` files are loaded in lexical filename order matching `^([0-9]{4})_[a-z0-9_]+\.sql$` and must start at `0001` with contiguous numbering and non-empty SQL. `migrations.Expected()` exports the ordered `[]ExpectedMigration` metadata (`Version`, `Name`, `Checksum`) reused at runtime by `Store.VerifySchema`.

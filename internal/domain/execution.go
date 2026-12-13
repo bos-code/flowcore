@@ -141,3 +141,38 @@ func Backoff(failedAttempt int, p BackoffPolicy, rng RandSource) time.Duration {
 	}
 	return time.Duration(rng.Int64N(int64(ceiling) + 1))
 }
+
+// ClaimedTask is one task leased to a worker by a claim (PHASE_04.md §5.1).
+// LeaseToken is a bearer capability: return it only to the claiming worker.
+type ClaimedTask struct {
+	TaskID         UUID
+	JobID          UUID
+	TaskType       string
+	Payload        []byte
+	Attempt        int
+	MaxAttempts    int
+	LeaseToken     UUID
+	LeaseExpiresAt time.Time
+}
+
+// AckOutcome is the result of a complete or fail acknowledgement.
+// NextRunAt is set only when the task is waiting for a retry.
+type AckOutcome struct {
+	Status    TaskState
+	Attempt   int
+	NextRunAt *time.Time
+	Replayed  bool
+}
+
+// TaskAttempt is one row of a task's attempt history. It never carries the token.
+type TaskAttempt struct {
+	Attempt        int
+	WorkerID       string
+	Outcome        AttemptOutcome
+	StartedAt      time.Time
+	FinishedAt     *time.Time
+	HeartbeatAt    *time.Time
+	LeaseExpiresAt *time.Time
+	ErrorCode      string
+	ErrorMessage   string
+}
