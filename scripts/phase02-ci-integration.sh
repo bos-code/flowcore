@@ -55,7 +55,7 @@ wait_for_pg_isready() {
   local attempts=45
   local i
   for i in $(seq 1 "$attempts"); do
-    if docker compose exec -T postgres pg_isready -U flowcore -d "$dbname" >/dev/null 2>&1; then
+    if docker compose exec -T postgres pg_isready -h 127.0.0.1 -U flowcore -d "$dbname" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1

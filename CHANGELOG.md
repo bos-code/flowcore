@@ -6,6 +6,7 @@
 
 - Added `test/m01` (build tag `m01`) and `scripts/phase04-m01.sh`: compiled server and two workers, 1,000 synthetic tasks, a `SIGKILL`ed worker, a `SIGSTOP`ed worker past its lease and a server restart, reconciled from SQL and the effect store. Each run writes a JSON report; the script runs three in a row and fails on any failed, skipped or missing run.
 - CI: the PostgreSQL job runs M01 three times and uploads the reports as the `phase04-m01-reconciliation` artefact (job timeout 15 → 25 minutes).
+- CI fix: the PostgreSQL health check and the scripts' readiness waits now use `pg_isready -h 127.0.0.1`. Over the socket they could pass on the image's temporary init server, so a script connected just before that server restarted and lost its connection (seen once in this PR's CI, in the Phase 03 step).
 - Added `TestPhase04AckOutageLeavesNoPartialTransition` (F5, ack side) and `TestWorkerIgnoresServerClockSkew` (F9). `docs/TEST_PLAN.md` maps F1–F12 to tests.
 
 ### Phase 04 P5 — Go SDK and worker (`feat/phase04-go-sdk-worker`)
