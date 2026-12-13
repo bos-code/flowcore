@@ -192,3 +192,28 @@ func TestFailAckRetriesWithShortMessageOnValidationError(t *testing.T) {
 		t.Fatalf("acks = %+v, want a retry with a %d-byte message", acks, minServerErrorMessageBytes)
 	}
 }
+
+// F9: the worker paces heartbeats from the durations in the claim response,
+// never from the server's lease_expires_at timestamps, so a large clock offset
+// between worker and server changes nothing.
+func TestWorkerIgnoresServerClockSkew(t *testing.T) {
+	for _, skew := range []time.Duration{-time.Hour, time.Hour} {
+		t.Run(skew.String(), func(t *testing.T) {
+			f := newFake(t, task("skewed", "t"))
+			f.hbMs, f.skew = 10, skew
+			w, _ := newTestWorker(t, f, nil)
+			w.Handle("t", func(context.Context, Task) (json.RawMessage, error) {
+				time.Sleep(80 * time.Millisecond)
+				return json.RawMessage(`{"ok":true}`), nil
+			})
+			runUntil(t, w, acksN(f, 1))
+			acks, _, hb := f.snapshot()
+			if hb < 3 {
+				t.Fatalf("heartbeats = %d, want several during an 80ms task at 10ms", hb)
+			}
+			if len(acks) != 1 || acks[0].Path != "complete" {
+				t.Fatalf("acks = %+v, want one complete", acks)
+			}
+		})
+	}
+}

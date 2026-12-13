@@ -1,6 +1,6 @@
 # Phase 04 — Worker Execution Engine (specification, DRAFT)
 
-> Status: **APPROVED PLAN — in progress.** Stage 0 merged (#29, `b3a5e2e`); P1 merged (#30, `1d2fac8`); P2 merged (#31, `1e58973`); P3 merged (#32, `ed436cc`); P4 merged (#33, `d19b4e0`); P5 in review. Written 2026-12-13 against `main` @ `cb4eec7`; owner approved the Go 1.27.5 move (Stage 0) and delegated decisions D2–D9 to the recommendations recorded in §15 (2026-12-13).
+> Status: **APPROVED PLAN — in progress.** Stage 0 merged (#29, `b3a5e2e`); P1 merged (#30, `1d2fac8`); P2 merged (#31, `1e58973`); P3 merged (#32, `ed436cc`); P4 merged (#33, `d19b4e0`); P5 merged (#34, `963e42c`); P6 in review. Written 2026-12-13 against `main` @ `cb4eec7`; owner approved the Go 1.27.5 move (Stage 0) and delegated decisions D2–D9 to the recommendations recorded in §15 (2026-12-13).
 > Only what `docs/STATUS.md` lists as merged has been built; nothing has been measured yet. Every number marked *target* is a proposal, not a result.
 > This file is the source of truth for Phase 04. Change it in a PR before changing behaviour it specifies.
 

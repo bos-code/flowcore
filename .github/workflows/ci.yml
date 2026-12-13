@@ -43,7 +43,7 @@ jobs:
   postgres:
     name: PostgreSQL integration
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -64,3 +64,15 @@ jobs:
         run: bash scripts/phase02-ci-integration.sh
       - name: Phase 03 durable job integration and acceptance
         run: bash scripts/phase03-ci-integration.sh
+      - name: Phase 04 M01 crash-recovery acceptance (3 consecutive runs)
+        env:
+          FLOWCORE_M01_REPORT_DIR: ${{ runner.temp }}/m01-reports
+        run: bash scripts/phase04-m01.sh
+      - name: Upload M01 reconciliation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase04-m01-reconciliation
+          path: ${{ runner.temp }}/m01-reports
+          if-no-files-found: error
+          retention-days: 30

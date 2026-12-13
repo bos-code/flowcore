@@ -701,3 +701,67 @@ GRANT SELECT, INSERT, UPDATE ON flowcore.jobs, flowcore.tasks, flowcore.task_att
 		t.Fatalf("ListTaskAttempts: %v", err)
 	}
 }
+
+// F5 (ack side): the connection drops while the complete transaction is
+// inside its task UPDATE. The attempt row was already marked succeeded in the
+// same transaction, so both must roll back together: the task stays running
+// under the same lease with its attempt still running, and a retried ack on a
+// healthy connection then succeeds once.
+func TestPhase04AckOutageLeavesNoPartialTransition(t *testing.T) {
+	seeder, _, dsn := setupMigratedStore(t, 0)
+	seedTasks(t, seeder, 1)
+	c := claim(t, seeder, "w", 1, time.Minute)[0]
+	execOnDB(t, dsn, `CREATE FUNCTION flowcore.test_slow_ack() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$`)
+	execOnDB(t, dsn, `CREATE TRIGGER test_slow_ack BEFORE UPDATE ON flowcore.tasks FOR EACH ROW
+WHEN (NEW.status = 'succeeded') EXECUTE FUNCTION flowcore.test_slow_ack()`)
+
+	proxy := newTCPFaultProxy(t, targetAddrFromDSN(t, dsn))
+	cfg := newTestConfig(withHostPortInURL(t, dsn, proxy.Addr()))
+	cfg.MaxConns = 2
+	cfg.ConnectTimeout = time.Second
+	cfg.QueryTimeout = 10 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s, err := postgres.New(ctx, cfg)
+	if err != nil {
+		t.Fatalf("postgres.New: %v", err)
+	}
+	defer s.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.CompleteTask(ctx, c.TaskID, c.LeaseToken, []byte(`{"ok":true}`), noDelay)
+		done <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for queryCount(t, dsn, `SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND pid <> pg_backend_pid()`) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("ack never reached the trigger")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	proxy.Break()
+	if err := <-done; err == nil {
+		t.Fatal("ack succeeded across a dropped connection")
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for queryCount(t, dsn, `SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND pid <> pg_backend_pid()`) > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("ack backend still running")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := queryCount(t, dsn, `SELECT count(*) FROM flowcore.tasks WHERE status = 'running' AND attempt_count = 1 AND result IS NULL`); n != 1 {
+		t.Fatalf("running tasks after ack outage = %d, want 1", n)
+	}
+	if n := queryCount(t, dsn, `SELECT count(*) FROM flowcore.task_attempts WHERE outcome = 'running' AND finished_at IS NULL`); n != 1 {
+		t.Fatalf("running attempts after ack outage = %d, want 1", n)
+	}
+
+	execOnDB(t, dsn, `DROP TRIGGER test_slow_ack ON flowcore.tasks`)
+	out, err := seeder.CompleteTask(context.Background(), c.TaskID, c.LeaseToken, []byte(`{"ok":true}`), noDelay)
+	if err != nil || out.Status != domain.TaskStateSucceeded || out.Replayed || out.Attempt != 1 {
+		t.Fatalf("retried ack = %+v, %v", out, err)
+	}
+}
