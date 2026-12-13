@@ -811,14 +811,21 @@ func TestDB014_QueryTimeoutBoundsSlowQuery(t *testing.T) {
 	migrateTempDB(t, dsn)
 
 	cfg := newTestConfig(dsn)
+	cfg.MinConns = 2
 	cfg.QueryTimeout = 150 * time.Millisecond
-	cfg.HealthTimeout = 100 * time.Millisecond
+	cfg.HealthTimeout = 150 * time.Millisecond
 
 	store, err := postgres.New(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("postgres.New failed: %v", err)
 	}
 	defer store.Close()
+
+	// Ensure MinConns=2 are warmed so post-timeout Ping does not race a cold Windows PG backend spawn against a 150ms HealthTimeout.
+	warmDeadline := time.Now().Add(3 * time.Second)
+	for store.Stats().IdleConns < 2 && time.Now().Before(warmDeadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	qCtx, cancel := store.WithQueryTimeout(context.Background())
 	defer cancel()

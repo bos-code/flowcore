@@ -95,6 +95,20 @@ func TestRunFailsFastOnInvalidConfigAndRedactsSecrets(t *testing.T) {
 		}
 		assertNoSecrets(t, err.Error()+"\n"+logs.String(), "secret_user", "secret_pass")
 	})
+
+	t.Run("invalid_limits_config", func(t *testing.T) {
+		t.Setenv("FLOWCORE_LISTEN_ADDR", reserveLoopbackPort(t))
+		t.Setenv("FLOWCORE_DATABASE_URL", "postgres://secret_user:secret_pass@127.0.0.1:5432/flowcore?sslmode=disable")
+		t.Setenv("FLOWCORE_MAX_TASKS_PER_JOB", "0")
+
+		var logs syncLogBuffer
+		log := slog.New(slog.NewJSONHandler(&logs, nil))
+		err := run(context.Background(), log, runOptions{})
+		if err == nil {
+			t.Fatal("expected error for invalid FLOWCORE_MAX_TASKS_PER_JOB")
+		}
+		assertNoSecrets(t, err.Error()+"\n"+logs.String(), "secret_user", "secret_pass")
+	})
 }
 
 func TestRunOptionBStartupAndCleanShutdown(t *testing.T) {

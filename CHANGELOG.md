@@ -2,14 +2,22 @@
 
 ## Unreleased
 
-### Phase 02 — Database connectivity, schema verification, and readiness (`feat/database-connectivity`)
+### Phase 03 — Durable job management (`feat/durable-job-management`)
+
+- Added bounded resource and pagination limits configuration (`internal/config/limits.go`, `.env.example`) for `FLOWCORE_MAX_REQUEST_BODY_BYTES` (`16 MiB` default, `1024..64 MiB`), `FLOWCORE_MAX_TASKS_PER_JOB` (`5000` default, `1..10000`), `FLOWCORE_MAX_TASK_PAYLOAD_BYTES` (`65536`), `FLOWCORE_MAX_IDEMPOTENCY_KEY_BYTES` (`256`), `FLOWCORE_MAX_TASK_TYPE_BYTES` (`128`), `FLOWCORE_DEFAULT_PAGE_LIMIT` (`100`), and `FLOWCORE_MAX_PAGE_LIMIT` (`200` default, `1..1000`).
+- Added `internal/domain` (`uuid.go`, `job.go`, `fingerprint.go`, `validate.go`) implementing canonical UUID parsing, RFC 9562 monotonic batch UUIDv7 generation, canonical JSON normalization (NUL-byte/invalid-UTF-8 rejection, `json.Number`, sorted keys), `EstimatePGJSONBTextBytes`, length-prefixed SHA-256 request fingerprinting, submission/query validation, `DeriveJobStatus` (including `partially_failed`), and `ComputeProgressPercent`.
+- Added Phase 03 PostgreSQL store persistence (`internal/store/postgres/jobs.go`, `errors.go`) with `CreateJob` (`READ COMMITTED` tx + `ON CONFLICT (idempotency_key) DO NOTHING` + single-statement `unnest` task insert), `GetJobProgress` (single `LEFT JOIN` aggregate query), and `ListJobTasks` (5-status `UNION ALL Merge Append` keyset pagination over `tasks_job_status_idx`, excluding `payload` and `lease_token`).
+- Added HTTP API (`internal/api/jobs.go`, `errors.go`, `cmd/flowcore/main.go`) mounting `POST /v1/jobs`, `GET /v1/jobs/{id}`, and `GET /v1/jobs/{id}/tasks` alongside `/health/live` and `/health/ready`, with `X-Request-Id` correlation, `415`/`413`/`400`/`404`/`409`/`500`/`503` structured JSON `APIErrorResponse` envelope, and sanitized `slog` request logging.
+- Added `scripts/phase03-demo.sh`, `scripts/phase03-demo.ps1`, `scripts/phase03-ci-integration.sh`, `.github/workflows/ci.yml` Phase 03 step, Phase 03 unit/store/API/acceptance suites (`244` integration tests passing locally with `0` skips at `d3f6806`), `EXPLAIN (ANALYZE, BUFFERS)` verification, Section 11 persistence benchmarks (`docs/BENCHMARKS.md`), `ADR-027`..`ADR-034`, `P3-001`..`P3-003` defect records, and checkpoint documentation.
+
+### Phase 02 — Database connectivity, schema verification, and readiness (`feat/database-connectivity`, PR #27 @ `4f84797`, CI `48034570204`)
 
 - Added validated PostgreSQL pool and timeout configuration (`internal/config/db.go`) covering `FLOWCORE_DATABASE_URL` and 8 bounded `FLOWCORE_DB_*` parameters with structural credential redaction (`RedactDatabaseURL`, `LogValue`, `LogAttrs`, `json:"-"`).
 - Added `internal/store/postgres` (`pgx/v5` `v5.13.0`, `puddle/v2` `v2.2.3`) with bounded `pgxpool`, Option B non-blocking pool construction (`New`), `Ping`, `WithQueryTimeout`/`WithHealthTimeout`, read-only `VerifySchema` (schema, tables, `has_schema_privilege`/`has_table_privilege`, and SHA-256 migration ledger check reusing `migrations.Expected()`), single-flight `CheckReadiness`, shutdown gating (`MarkShuttingDown`), and SQLSTATE `ClassifyError` with driver secret stripping.
 - Wired `cmd/flowcore` and `internal/api/health.go` to live `Store.CheckReadiness` (`GET /health/live` -> `200 alive`; `GET /health/ready` -> `200 ready` or `503` with sanitized `reason` and `Cache-Control: no-store`), transition-only structured JSON logging, and ordered graceful shutdown (`MarkShuttingDown` -> `srv.Shutdown` -> `store.Close`).
-- Added `.env.example` Phase 02 pool defaults, `scripts/phase02-demo.sh`, `scripts/phase02-demo.ps1`, `scripts/phase02-ci-integration.sh`, `.github/workflows/ci.yml` Phase 02 checks, unit tests, `DB-001`..`DB-023` integration/acceptance tests, Section 27 baseline benchmarks, 12 Phase 02 ADRs (`ADR-015`..`ADR-026`), and checkpoint documentation.
+- Added `.env.example` Phase 02 pool defaults, `scripts/phase02-demo.sh`, `scripts/phase02-demo.ps1`, `scripts/phase02-ci-integration.sh`, `.github/workflows/ci.yml` Phase 02 checks, unit tests, `DB-001`..`DB-023` integration/acceptance tests, Section 27 baseline benchmarks, 12 Phase 02 ADRs (`ADR-015`..`ADR-026`), and checkpoint documentation. Verified in GitHub Actions CI run `48034570204` (`verify (ubuntu-latest)`, `verify (windows-latest)`, `PostgreSQL integration`).
 
-### Phase 01 — PostgreSQL schema & migrations (`feat/postgres-foundation`, PR #26 @ `665d1fa`)
+### Phase 01 — PostgreSQL schema & migrations (`feat/postgres-foundation`, PR #26 @ `665d1fa`, CI `47243796444`)
 
 - Added `migrations/0001_execution.sql` (`flowcore.jobs`, `flowcore.tasks`, `flowcore.task_attempts`, state/attempt/payload/lease constraints, deferred `task_current_attempt_fk`, partial indexes).
 - Added transactional `psql`-backed migration runner (`migrations/migrate.go`, `cmd/migrate`), `migrations.Expected()`, integration suite (`migrations/integration_test.go`), and isolated Compose CI (`scripts/postgres-integration.sh`).

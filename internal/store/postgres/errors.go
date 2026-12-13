@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/bos-code/flowcore/internal/domain"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/puddle/v2"
 )
@@ -30,6 +31,13 @@ var (
 	ErrSchemaIncompatible  = errors.New(ReasonSchemaIncompatible)
 	ErrPermissionDenied    = errors.New(ReasonPermissionDenied)
 	ErrShuttingDown        = errors.New(ReasonShuttingDown)
+)
+
+// Application-level store sentinel errors that do not represent database or
+// readiness failures.
+var (
+	ErrIdempotencyConflict = errors.New("idempotency_conflict")
+	ErrJobNotFound         = errors.New("job_not_found")
 )
 
 // Error is a sanitized PostgreSQL store error that exposes structured failure
@@ -133,6 +141,10 @@ func ClassifyError(op string, err error) error {
 
 	err = stripSensitiveDriverWrappers(err)
 
+	if errors.Is(err, ErrIdempotencyConflict) || errors.Is(err, ErrJobNotFound) || errors.Is(err, domain.ErrValidation) {
+		return err
+	}
+
 	if errors.Is(err, ErrShuttingDown) || errors.Is(err, puddle.ErrClosedPool) {
 		return &Error{
 			Op:        op,
@@ -216,6 +228,9 @@ func ReasonOf(err error) string {
 	if err == nil {
 		return ""
 	}
+	if errors.Is(err, ErrIdempotencyConflict) || errors.Is(err, ErrJobNotFound) || errors.Is(err, domain.ErrValidation) {
+		return ""
+	}
 	var storeErr *Error
 	if errors.As(err, &storeErr) {
 		return storeErr.Reason
@@ -257,6 +272,10 @@ func IsRetryable(err error) bool {
 	}
 
 	err = stripSensitiveDriverWrappers(err)
+
+	if errors.Is(err, ErrIdempotencyConflict) || errors.Is(err, ErrJobNotFound) || errors.Is(err, domain.ErrValidation) {
+		return false
+	}
 
 	if errors.Is(err, ErrShuttingDown) || errors.Is(err, puddle.ErrClosedPool) {
 		return false

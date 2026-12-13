@@ -52,6 +52,10 @@ func run(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	if err != nil {
 		return err
 	}
+	limitsCfg, err := config.LoadLimitsConfig()
+	if err != nil {
+		return err
+	}
 
 	store, err := postgres.New(ctx, dbCfg)
 	if err != nil {
@@ -60,6 +64,7 @@ func run(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	defer store.Close()
 
 	log.LogAttrs(ctx, slog.LevelInfo, "database pool configured", dbCfg.LogAttrs()...)
+	log.LogAttrs(ctx, slog.LevelInfo, "resource limits configured", limitsCfg.LogAttrs()...)
 
 	startupCtx, cancelStartup := store.WithHealthTimeout(ctx)
 	if err := store.CheckReadiness(startupCtx); err != nil {
@@ -79,7 +84,12 @@ func run(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	}
 	defer listener.Close()
 
-	handler := api.NewHandler(store, log)
+	handler := api.NewServerHandler(api.ServerDependencies{
+		Readiness: store,
+		Jobs:      store,
+		Limits:    limitsCfg,
+		Logger:    log,
+	})
 	if opts.wrapHandler != nil {
 		handler = opts.wrapHandler(handler)
 	}
