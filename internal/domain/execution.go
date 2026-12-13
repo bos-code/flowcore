@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -140,4 +141,70 @@ func Backoff(failedAttempt int, p BackoffPolicy, rng RandSource) time.Duration {
 		return time.Duration(rng.Int64N(math.MaxInt64))
 	}
 	return time.Duration(rng.Int64N(int64(ceiling) + 1))
+}
+
+// ClaimedTask is one task leased to a worker by a claim (PHASE_04.md §5.1).
+// LeaseToken is a bearer capability: return it only to the claiming worker.
+type ClaimedTask struct {
+	TaskID         UUID
+	JobID          UUID
+	TaskType       string
+	Payload        []byte
+	Attempt        int
+	MaxAttempts    int
+	LeaseToken     UUID
+	LeaseExpiresAt time.Time
+}
+
+// AckOutcome is the result of a complete or fail acknowledgement.
+// NextRunAt is set only when the task is waiting for a retry.
+type AckOutcome struct {
+	Status    TaskState
+	Attempt   int
+	NextRunAt *time.Time
+	Replayed  bool
+}
+
+// TaskAttempt is one row of a task's attempt history. It never carries the token.
+type TaskAttempt struct {
+	Attempt        int
+	WorkerID       string
+	Outcome        AttemptOutcome
+	StartedAt      time.Time
+	FinishedAt     *time.Time
+	HeartbeatAt    *time.Time
+	LeaseExpiresAt *time.Time
+	ErrorCode      string
+	ErrorMessage   string
+}
+
+// MaxClaimTaskTypes bounds the task_types list of one claim request.
+const MaxClaimTaskTypes = 32
+
+// ValidateClaimTaskTypes applies the submission task-type rules to each entry
+// of a claim request and requires 1..MaxClaimTaskTypes distinct types.
+func ValidateClaimTaskTypes(raw []string, maxTypeBytes int) ([]string, error) {
+	if len(raw) == 0 || len(raw) > MaxClaimTaskTypes {
+		return nil, &ValidationError{Field: "task_types", Code: "invalid_task_types",
+			Message: fmt.Sprintf("task_types must list 1 to %d task types", MaxClaimTaskTypes)}
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for i, r := range raw {
+		tt, err := validateTaskType(i, r, maxTypeBytes)
+		if err != nil {
+			var ve *ValidationError
+			if errors.As(err, &ve) {
+				ve.Field = fmt.Sprintf("task_types[%d]", i)
+			}
+			return nil, err
+		}
+		if seen[tt] {
+			return nil, &ValidationError{Field: fmt.Sprintf("task_types[%d]", i), Code: "duplicate_task_type",
+				Message: "task_types must be distinct"}
+		}
+		seen[tt] = true
+		out = append(out, tt)
+	}
+	return out, nil
 }
