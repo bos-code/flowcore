@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/jackc/puddle/v2 v2.2.3
+	github.com/jackc/puddle/v2 v2.2.4
 )
 
 require (
