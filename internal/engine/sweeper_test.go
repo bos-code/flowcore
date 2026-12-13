@@ -123,7 +123,7 @@ func TestSweepOnceLogsErrorWithoutDetail(t *testing.T) {
 	if !strings.Contains(out, "lease sweep failed") || !strings.Contains(out, `"reason":`) {
 		t.Fatalf("missing failure log: %s", out)
 	}
-	if strings.Contains(out, "secret_pass") {
+	if strings.Contains(out, "secret_pass") || strings.Contains(out, "dial postgres") {
 		t.Fatalf("log leaked error detail: %s", out)
 	}
 	if !strings.Contains(out, `"count":5`) {

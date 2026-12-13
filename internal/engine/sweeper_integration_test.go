@@ -227,31 +227,37 @@ func TestPhase04TwoSweepersRaceWithoutDoubleRecovery(t *testing.T) {
 	seed := openStore(t, dsn)
 	leaseAndExpire(t, seed, n)
 
-	stores := []*postgres.Store{openStore(t, dsn), openStore(t, dsn)}
 	var logs syncBuf
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
 	var total atomic.Int64
+	var per [2]atomic.Int64
 	var wg sync.WaitGroup
-	start := make(chan struct{})
-	for _, st := range stores {
+	// Both sweepers enter their first sweep transaction together, so their
+	// first batches overlap and each must recover a disjoint set.
+	var first sync.WaitGroup
+	first.Add(2)
+	for i := range per {
+		st := &barrierStore{inner: openStore(t, dsn), first: &first}
 		sw := engine.NewSweeper(st, sweepCfg(time.Second, 7), nil, log)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			<-start
 			for range 200 {
-				total.Add(int64(sw.SweepOnce(context.Background())))
-				if total.Load() >= n {
+				got := int64(sw.SweepOnce(context.Background()))
+				per[i].Add(got)
+				if total.Add(got) >= n {
 					return
 				}
 			}
 		}()
 	}
-	close(start)
 	wg.Wait()
 
 	if got := total.Load(); got != n {
 		t.Fatalf("recovered %d, want exactly %d", got, n)
+	}
+	if per[0].Load() == 0 || per[1].Load() == 0 {
+		t.Fatalf("per-sweeper recovered = %d, %d; want both to take part", per[0].Load(), per[1].Load())
 	}
 	if got := count(t, dsn, `SELECT count(*) FROM flowcore.task_attempts WHERE outcome = 'lease_expired'`); got != n {
 		t.Fatalf("lease_expired attempts = %d, want %d", got, n)
@@ -265,4 +271,16 @@ func TestPhase04TwoSweepersRaceWithoutDoubleRecovery(t *testing.T) {
 	if strings.Contains(logs.String(), "lease sweep failed") {
 		t.Fatalf("sweep failed during race (deadlock or error):\n%s", logs.String())
 	}
+}
+
+// barrierStore holds each sweeper's first call until both have arrived.
+type barrierStore struct {
+	inner *postgres.Store
+	first *sync.WaitGroup
+	once  sync.Once
+}
+
+func (b *barrierStore) SweepExpiredLeases(ctx context.Context, batch int, backoff postgres.BackoffFunc) (int, error) {
+	b.once.Do(func() { b.first.Done(); b.first.Wait() })
+	return b.inner.SweepExpiredLeases(ctx, batch, backoff)
 }
