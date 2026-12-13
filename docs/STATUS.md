@@ -10,6 +10,7 @@ This file is the single authoritative status record. Other documents link here i
 | 01 | PostgreSQL schema & transactional migrations | #26 | `61744fb` (2026-12-13) | run `47243796444` passed |
 | 02 | Pool connectivity, readiness, graceful shutdown | #27 | `78380f9` (2026-12-13) | run `48034570204` passed |
 | 03 | Durable job submission, idempotency, progress, task pagination | #28 | `cb4eec7` (2026-12-13) | run `48322542180` passed (all three jobs, 2026-12-09) |
+| 04 Stage 0 | Go 1.27.5, pinned `govulncheck`, Phase 04 plan | #29 | `b3a5e2e` (2026-12-13) | runs on `ecf2334` passed (all three jobs) |
 
 The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 
@@ -17,13 +18,18 @@ The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 
 - Run `49068672334` (merge of #26): passed.
 - Runs `49068738213` (merge of #27) and `49068948534` (merge of #28): **failed**. In `49068738213`, `verify (ubuntu-latest)` failed with `govulncheck` reporting reachable Go standard-library `net/http` / HTTP/2 vulnerabilities in Go `1.27.4`; `verify (windows-latest)` was cancelled by fail-fast. Recorded as defect `CI-001`.
-- Fix (Phase 04 Stage 0): Go `1.27.5` (security release of 2026-12-08) in `go.mod` and CI, and `govulncheck` pinned to `v1.11.0` instead of `@latest`. Update this section with the passing `main` run ID once CI is green.
+- Fix (Phase 04 Stage 0): Go `1.27.5` (security release of 2026-12-08) in `go.mod` and CI, and `govulncheck` pinned to `v1.11.0` instead of `@latest`. Merged as #29 (`b3a5e2e`).
+- Run `49073501754` (merge of #29): **passed** on `main` (`verify (ubuntu-latest)` incl. `govulncheck`, `verify (windows-latest)`, `PostgreSQL integration`). `CI-001` closed.
 
 ## Implemented and tested
 
 - Schema `0001_execution.sql`, transactional `psql` migration runner with advisory lock and checksum ledger.
 - `pgxpool` store, Option B non-blocking startup, `/health/live`, `/health/ready` with schema/privilege/ledger verification, ordered graceful shutdown.
 - `POST /v1/jobs` (commit-before-ack, concurrency-safe idempotency), `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/tasks` (keyset pagination).
+
+## In progress
+
+Phase 04 P1 (`feat/phase04-schema-config`): migration `0002_execution_results.sql`, `internal/config/execution.go`, domain attempt outcomes, worker/error validation and full-jitter backoff. No worker endpoints, store execution queries or SDK yet.
 
 ## Not implemented
 

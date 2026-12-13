@@ -20,5 +20,5 @@ after="$(psql -X -w -At -v ON_ERROR_STOP=1 -c 'SELECT pg_postmaster_start_time()
 test "$before" != "$after"
 go run ./cmd/migrate
 actual="$(psql -X -w -At -v ON_ERROR_STOP=1 -c "SELECT (SELECT count(*) FROM flowcore.schema_migrations), (SELECT count(*) FROM flowcore.jobs WHERE idempotency_key='integration-seed'), (SELECT count(*) FROM flowcore.tasks), (SELECT count(*) FROM flowcore.task_attempts)")"
-test "$actual" = '1|1|1|1'
+test "$actual" = '2|1|1|1'
 printf 'PASS PostgreSQL restart and committed data preservation: %s\n' "$actual"

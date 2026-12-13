@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Phase 04 P1 — Schema and execution configuration (`feat/phase04-schema-config`)
+
+- Added migration `0002_execution_results.sql` (attempt heartbeat/lease/error columns, task `result`, failure-only and success-only constraints).
+- Added `internal/config/execution.go` (`FLOWCORE_LEASE_DURATION`, `FLOWCORE_HEARTBEAT_INTERVAL`, `FLOWCORE_RETRY_BACKOFF_BASE`, `FLOWCORE_RETRY_BACKOFF_CAP`, `FLOWCORE_SWEEP_INTERVAL`, `FLOWCORE_SWEEP_BATCH`, `FLOWCORE_CLAIM_MAX_BATCH`, `FLOWCORE_MAX_TASK_RESULT_BYTES`, `FLOWCORE_MAX_ERROR_MESSAGE_BYTES`, `FLOWCORE_WORKER_TOKEN`). Not wired into `cmd/flowcore` yet (P3/P4).
+- Added `internal/domain/execution.go`: attempt outcomes, worker ID / error code / error message validation, full-jitter backoff with injectable RNG.
+- ADR-005, 006, 008 and 014 Accepted; added ADR-035 (HTTP workers and shared worker token).
+- Closed `CI-001` (`main` run `49073501754`).
+
 ### Phase 04 Stage 0 — Repair `main` and adopt the Phase 04 plan
 
 - Moved Go toolchain to `1.27.5` (`go.mod`, CI) for the 2026-12-08 Go security release; pinned `govulncheck` to `v1.11.0` (`CI-001`).
