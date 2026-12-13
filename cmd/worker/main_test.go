@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRunRejectsBadConfigWithoutLeakingToken(t *testing.T) {
@@ -30,5 +32,15 @@ func TestRunRejectsBadConfigWithoutLeakingToken(t *testing.T) {
 				t.Fatal("token leaked")
 			}
 		})
+	}
+}
+
+func TestWaitCapsHugeDurationsWithoutOverflow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	// Before the fix, math.MaxInt milliseconds overflowed to a negative
+	// duration and wait returned at once with nil.
+	if err := wait(ctx, math.MaxInt); err == nil {
+		t.Fatal("wait returned before the context ended")
 	}
 }

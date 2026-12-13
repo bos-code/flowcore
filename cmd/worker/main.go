@@ -101,7 +101,9 @@ func parse(t flowcore.Task) (payload, error) {
 }
 
 func wait(ctx context.Context, ms int) error {
-	d := min(time.Duration(max(ms, 0))*time.Millisecond, maxSleep)
+	// Cap before converting so a huge ms cannot overflow time.Duration.
+	ms = min(max(ms, 0), int(maxSleep/time.Millisecond))
+	d := time.Duration(ms) * time.Millisecond
 	if d == 0 {
 		return nil
 	}

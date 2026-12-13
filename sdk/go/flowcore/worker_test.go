@@ -40,11 +40,21 @@ type fakeServer struct {
 	hbStatus    func(n int) (int, string) // status and code for the nth heartbeat
 	ackStatus   func(n int, c ackCall) (int, string, bool)
 	claimStatus int
+	issued      map[string]string // task ID -> lease token handed out by claim
 	srv         *httptest.Server
 }
 
+// taskRoute matches exactly POST /v1/tasks/{id}/{action}, as the real API does.
+func taskRoute(r *http.Request) (id, action string, ok bool) {
+	parts := strings.Split(r.URL.Path, "/")
+	if r.Method != http.MethodPost || len(parts) != 5 || parts[0] != "" || parts[1] != "v1" || parts[2] != "tasks" || parts[3] == "" {
+		return "", "", false
+	}
+	return parts[3], parts[4], true
+}
+
 func newFake(t *testing.T, tasks ...ClaimedTask) *fakeServer {
-	f := &fakeServer{t: t, queue: tasks, leaseMs: 30000, hbMs: 10000}
+	f := &fakeServer{t: t, queue: tasks, leaseMs: 30000, hbMs: 10000, issued: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -63,8 +73,13 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	id, action, isTask := taskRoute(r)
+	if isTask && f.issued[id] == "" {
+		writeErr(w, 404, "task_not_found")
+		return
+	}
 	switch {
-	case r.URL.Path == "/v1/workers/claim":
+	case r.Method == http.MethodPost && r.URL.Path == "/v1/workers/claim":
 		if f.claimStatus != 0 {
 			writeErr(w, f.claimStatus, "boom")
 			return
@@ -77,8 +92,19 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 		n := min(req.MaxTasks, len(f.queue))
 		out := f.queue[:n]
 		f.queue = f.queue[n:]
+		for _, t := range out {
+			f.issued[t.TaskID] = t.LeaseToken
+		}
 		_ = json.NewEncoder(w).Encode(ClaimResponse{LeaseDurationMs: f.leaseMs, HeartbeatIntervalMs: f.hbMs, Tasks: append([]ClaimedTask{}, out...)})
-	case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+	case isTask && action == "heartbeat":
+		var hb struct {
+			LeaseToken string `json:"lease_token"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&hb)
+		if hb.LeaseToken != f.issued[id] {
+			writeErr(w, 409, CodeLeaseLost)
+			return
+		}
 		f.heartbeats++
 		if f.hbStatus != nil {
 			if st, code := f.hbStatus(f.heartbeats); st != 200 {
@@ -87,11 +113,10 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"lease_expires_at": time.Now().Add(time.Minute)})
-	case strings.HasSuffix(r.URL.Path, "/complete") || strings.HasSuffix(r.URL.Path, "/fail"):
+	case isTask && (action == "complete" || action == "fail"):
 		var c ackCall
 		_ = json.NewDecoder(r.Body).Decode(&c)
-		parts := strings.Split(r.URL.Path, "/")
-		c.TaskID, c.Path = parts[3], parts[4]
+		c.TaskID, c.Path = id, action
 		f.acks = append(f.acks, c)
 		replayed := false
 		if f.ackStatus != nil {

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,13 @@ const (
 	ErrorCodeUnregisteredType = "unregistered_task_type"
 
 	maxErrorMessageBytes = 1024
+	// minServerErrorMessageBytes is the smallest error_message limit a
+	// server can be configured with (FLOWCORE_MAX_ERROR_MESSAGE_BYTES).
+	minServerErrorMessageBytes = 64
+	// maxClaimBatch and maxClaimTaskTypes are the server's upper limits.
+	maxClaimBatch       = 256
+	maxClaimTaskTypes   = 32
+	codeValidationError = "validation_error"
 )
 
 // handlerStopWait bounds how long Run waits for cancelled handlers and their
@@ -106,8 +114,8 @@ func NewWorker(cfg WorkerConfig) (*Worker, error) {
 	if cfg.WorkerID == "" {
 		cfg.WorkerID = defaultWorkerID()
 	}
-	if len(cfg.WorkerID) > 128 || cfg.WorkerID == cfg.Token {
-		return nil, errors.New("flowcore: worker ID must be at most 128 bytes and must not be the token")
+	if len(cfg.WorkerID) > 128 || strings.Contains(cfg.WorkerID, cfg.Token) {
+		return nil, errors.New("flowcore: worker ID must be at most 128 bytes and must not contain the token")
 	}
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 1
@@ -124,6 +132,9 @@ func NewWorker(cfg WorkerConfig) (*Worker, error) {
 	if cfg.MaxClaimBatch <= 0 {
 		cfg.MaxClaimBatch = 32
 	}
+	if cfg.MaxClaimBatch > maxClaimBatch {
+		cfg.MaxClaimBatch = maxClaimBatch
+	}
 	log := cfg.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -135,8 +146,9 @@ func NewWorker(cfg WorkerConfig) (*Worker, error) {
 // ID returns the worker ID sent with claims.
 func (w *Worker) ID() string { return w.cfg.WorkerID }
 
-// Handle registers h for taskType. It panics on an empty type, a nil
-// handler, a duplicate, or a call after Run has started.
+// Handle registers h for taskType. It panics on an empty type, a type with
+// leading or trailing spaces (the server trims types, so it would never
+// match), a nil handler, a duplicate, or a call after Run has started.
 func (w *Worker) Handle(taskType string, h HandlerFunc) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -145,6 +157,8 @@ func (w *Worker) Handle(taskType string, h HandlerFunc) {
 		panic("flowcore: Handle called after Run")
 	case taskType == "" || h == nil:
 		panic("flowcore: Handle needs a task type and a handler")
+	case strings.TrimSpace(taskType) != taskType:
+		panic("flowcore: task type must not have leading or trailing spaces: " + strconv.Quote(taskType))
 	case w.handlers[taskType] != nil:
 		panic("flowcore: duplicate handler for " + taskType)
 	}
@@ -171,6 +185,9 @@ func (w *Worker) Run(ctx context.Context) error {
 	w.mu.Unlock()
 	if len(types) == 0 {
 		return errors.New("flowcore: no handlers registered")
+	}
+	if len(types) > maxClaimTaskTypes {
+		return fmt.Errorf("flowcore: at most %d task types per worker (got %d)", maxClaimTaskTypes, len(types))
 	}
 	sort.Strings(types)
 
@@ -221,7 +238,9 @@ func (w *Worker) claimLoop(ctx, base context.Context, types []string, wg *sync.W
 			if ctx.Err() != nil {
 				break
 			}
-			if IsCode(err, CodeUnauthorized) {
+			// A rejected claim (bad token, invalid worker ID or task types,
+			// redirect) will not succeed on retry, so stop and report it.
+			if !retryable(err) {
 				return err
 			}
 			w.log.Warn("claim failed", "error", errSummary(err))
@@ -279,18 +298,24 @@ func (w *Worker) runTask(base context.Context, ct ClaimedTask, claimSent time.Ti
 		if hbEvery <= 0 {
 			return
 		}
-		tick := time.NewTicker(hbEvery)
-		defer tick.Stop()
+		timer := time.NewTimer(hbEvery)
+		defer timer.Stop()
 		for {
+			// Heartbeats stop when the task context ends, including the
+			// forced cancel at drain timeout, so a handler that ignores its
+			// context cannot keep renewing the lease.
 			select {
 			case <-stopHB:
 				return
-			case <-tick.C:
+			case <-taskCtx.Done():
+				return
+			case <-timer.C:
 			}
 			sent := time.Now()
-			hctx, hcancel := context.WithTimeout(context.Background(), hbEvery)
+			hctx, hcancel := context.WithTimeout(taskCtx, hbEvery)
 			_, err := w.client.Heartbeat(hctx, ct.TaskID, ct.LeaseToken)
 			hcancel()
+			next := hbEvery
 			switch {
 			case err == nil:
 				deadline.Store(sent.Add(lease).UnixNano())
@@ -299,8 +324,15 @@ func (w *Worker) runTask(base context.Context, ct ClaimedTask, claimSent time.Ti
 				cancel()
 				return
 			default:
+				if taskCtx.Err() != nil {
+					return
+				}
 				log.Warn("heartbeat failed", "error", errSummary(err))
+				// Retry well before the lease runs out instead of waiting a
+				// full interval, which can equal half the lease.
+				next = max(hbEvery/4, 50*time.Millisecond)
 			}
+			timer.Reset(next)
 		}
 	}()
 
@@ -370,6 +402,11 @@ func (w *Worker) acknowledge(ct ClaimedTask, a ack, deadline time.Time, log *slo
 			continue
 		case IsCode(err, CodeLeaseLost) || IsCode(err, CodeAttemptAlreadyFinished):
 			return "lease_lost"
+		case !a.complete && IsCode(err, codeValidationError) && len(a.message) > minServerErrorMessageBytes:
+			// The server may be configured with a shorter error_message limit
+			// than ours; every server accepts this many bytes.
+			a.message = truncateUTF8(a.message, minServerErrorMessageBytes)
+			continue
 		case !retryable(err) && !errors.Is(err, context.DeadlineExceeded):
 			log.Warn("acknowledgement rejected", "error", errSummary(err))
 			return "ack_rejected"
@@ -394,15 +431,19 @@ func cleanMessage(s string) string {
 		}
 		return r
 	}, s)
-	s = strings.TrimSpace(s)
-	if len(s) > maxErrorMessageBytes {
-		cut := maxErrorMessageBytes
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		s = s[:cut]
+	return truncateUTF8(strings.TrimSpace(s), maxErrorMessageBytes)
+}
+
+// truncateUTF8 cuts s to at most n bytes without splitting a character.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return s
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(s[:cut])
 }
 
 // errSummary is safe to log: the API code, or the error text for transport

@@ -72,8 +72,9 @@ type Client struct {
 // A nil httpClient uses one with a 30 second timeout.
 func NewClient(baseURL, token string, httpClient *http.Client) (*Client, error) {
 	u, err := url.Parse(strings.TrimRight(baseURL, "/"))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("flowcore: base URL must be http(s)://host[:port]")
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, errors.New("flowcore: base URL must be http(s)://host[:port][/path] with no user info, query or fragment")
 	}
 	if token == "" {
 		return nil, errors.New("flowcore: worker token is required")
@@ -81,7 +82,11 @@ func NewClient(baseURL, token string, httpClient *http.Client) (*Client, error) 
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &Client{base: u.String(), token: token, http: httpClient}, nil
+	// The worker API never redirects. Refusing redirects keeps the bearer
+	// token from following one to another host or to plain HTTP.
+	hc := *httpClient
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{base: u.String(), token: token, http: &hc}, nil
 }
 
 // ClaimedTask is a leased task as the claim endpoint returns it.
@@ -114,9 +119,9 @@ type AckResponse struct {
 // Claim leases up to maxTasks tasks of the given types.
 func (c *Client) Claim(ctx context.Context, workerID string, taskTypes []string, maxTasks int) (ClaimResponse, error) {
 	var out ClaimResponse
-	err := c.do(ctx, http.MethodPost, "/v1/workers/claim", map[string]any{
+	err := c.doLimit(ctx, http.MethodPost, "/v1/workers/claim", map[string]any{
 		"worker_id": workerID, "task_types": taskTypes, "max_tasks": maxTasks,
-	}, &out)
+	}, &out, claimResponseLimit(maxTasks))
 	return out, err
 }
 
@@ -151,7 +156,23 @@ func (c *Client) Fail(ctx context.Context, taskID, leaseToken string, retryable 
 	return out, err
 }
 
+// Response size limits. A task payload is at most 64 KiB of JSON text, and
+// JSON escaping can grow it up to six times, so a claim allows that much per
+// task plus room for the envelope.
+const (
+	maxResponseBytes        = 1 << 20
+	maxClaimedTaskJSONBytes = 6*(64<<10) + 4<<10
+)
+
+func claimResponseLimit(maxTasks int) int64 {
+	return maxResponseBytes + int64(max(maxTasks, 0))*maxClaimedTaskJSONBytes
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	return c.doLimit(ctx, method, path, body, out, maxResponseBytes)
+}
+
+func (c *Client) doLimit(ctx context.Context, method, path string, body, out any, limit int64) error {
 	var r io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -173,9 +194,12 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return err
+	}
+	if int64(len(data)) > limit {
+		return fmt.Errorf("flowcore: %s response exceeds %d bytes", path, limit)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		ae := &APIError{StatusCode: resp.StatusCode}
