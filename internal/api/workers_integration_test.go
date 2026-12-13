@@ -123,7 +123,7 @@ func TestPhase04_HTTPWorkerLifecycle(t *testing.T) {
 	if code, m := c.do("POST", "/v1/tasks/"+id0+"/complete", itWorkerToken, map[string]any{"lease_token": tok0}); code != 200 || m["replayed"] != true {
 		t.Fatalf("replayed complete = %d %v", code, m)
 	}
-	if code, m := c.do("POST", "/v1/tasks/"+id0+"/fail", itWorkerToken, map[string]any{"lease_token": tok0, "error_code": "x"}); code != 409 || errCode(m) != "attempt_already_finished" {
+	if code, m := c.do("POST", "/v1/tasks/"+id0+"/fail", itWorkerToken, map[string]any{"lease_token": tok0, "retryable": false, "error_code": "x"}); code != 409 || errCode(m) != "attempt_already_finished" {
 		t.Fatalf("fail after complete = %d %v", code, m)
 	}
 	code, m := c.do("POST", "/v1/tasks/"+id1+"/fail", itWorkerToken, map[string]any{"lease_token": tok1, "retryable": true, "error_code": "upstream_timeout", "error_message": "slow"})

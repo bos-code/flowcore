@@ -39,8 +39,9 @@ func (o AttemptOutcome) IsFailure() bool {
 
 // Field limits shared by the API and the 0002 constraints.
 const (
-	MaxWorkerIDBytes  = 128
-	MaxErrorCodeBytes = 64
+	MaxWorkerIDBytes     = 128
+	MaxErrorCodeBytes    = 64
+	MaxErrorMessageBytes = 1024
 )
 
 // Error codes the engine writes itself (PHASE_04.md §6.6, §8).

@@ -104,8 +104,8 @@ func TestRunFailsFastOnInvalidConfigAndRedactsSecrets(t *testing.T) {
 		var logs syncLogBuffer
 		log := slog.New(slog.NewJSONHandler(&logs, nil))
 		err := run(context.Background(), log, runOptions{})
-		if err == nil {
-			t.Fatal("expected error for a short FLOWCORE_WORKER_TOKEN")
+		if err == nil || !strings.Contains(err.Error(), "FLOWCORE_WORKER_TOKEN") {
+			t.Fatalf("err = %v, want the short FLOWCORE_WORKER_TOKEN rejected", err)
 		}
 		assertNoSecrets(t, err.Error()+"\n"+logs.String(), "secret_user", "secret_pass", "worker_tok_secret")
 	})

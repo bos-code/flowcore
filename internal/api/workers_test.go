@@ -30,6 +30,9 @@ type fakeWorkerStore struct {
 	lastFail  postgres.FailParams
 	lastRes   []byte
 	resultSet bool
+	// replay makes acks return f.ack without body checks, like a store replay.
+	replay        bool
+	lastMaxResult int
 }
 
 func (f *fakeWorkerStore) hit() error {
@@ -48,14 +51,31 @@ func (f *fakeWorkerStore) Heartbeat(context.Context, domain.UUID, domain.UUID, t
 	return time.Date(2026, 12, 13, 6, 0, 0, 0, time.UTC), f.hit()
 }
 
-func (f *fakeWorkerStore) CompleteTask(_ context.Context, _, _ domain.UUID, result []byte, _ postgres.BackoffFunc) (domain.AckOutcome, error) {
-	f.lastRes, f.resultSet = result, true
-	return f.ack, f.hit()
+// Complete and FailTask check bodies the way the real store does for a live
+// lease, so the handler's error mapping is exercised end to end.
+func (f *fakeWorkerStore) Complete(_ context.Context, p postgres.CompleteParams) (domain.AckOutcome, error) {
+	f.lastRes, f.resultSet, f.lastMaxResult = p.Result, true, p.MaxResultBytes
+	if err := f.hit(); err != nil || f.replay {
+		return f.ack, err
+	}
+	if len(p.Result) > p.MaxResultBytes {
+		return domain.AckOutcome{}, &domain.ValidationError{Field: "result", Code: "result_too_large", Message: "too large"}
+	}
+	return f.ack, nil
 }
 
 func (f *fakeWorkerStore) FailTask(_ context.Context, p postgres.FailParams) (domain.AckOutcome, error) {
 	f.lastFail = p
-	return f.ack, f.hit()
+	if err := f.hit(); err != nil || f.replay {
+		return f.ack, err
+	}
+	if err := domain.ValidateErrorCode(p.ErrorCode); err != nil {
+		return domain.AckOutcome{}, err
+	}
+	if err := domain.ValidateErrorMessage(p.ErrorMessage, p.MaxErrorMessageBytes); err != nil {
+		return domain.AckOutcome{}, err
+	}
+	return f.ack, nil
 }
 
 func (f *fakeWorkerStore) ListTaskAttempts(context.Context, domain.UUID) ([]domain.TaskAttempt, error) {
@@ -180,12 +200,15 @@ func TestWorkerRequestValidation(t *testing.T) {
 		{"bad_lease_token", "POST", "/v1/tasks/" + task + "/heartbeat", `{"lease_token":"nope"}`, 400, "invalid_lease_token"},
 		{"missing_lease_token", "POST", "/v1/tasks/" + task + "/complete", `{}`, 400, "invalid_lease_token"},
 		{"result_too_large", "POST", "/v1/tasks/" + task + "/complete", `{"lease_token":"` + tok + `","result":` + big + `}`, 400, "result_too_large"},
-		{"missing_error_code", "POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `"}`, 400, "validation_error"},
-		{"bad_error_code", "POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `","error_code":"Bad Code"}`, 400, "validation_error"},
-		{"long_error_message", "POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `","error_code":"x","error_message":"` + strings.Repeat("m", 1025) + `"}`, 400, "validation_error"},
+		{"missing_retryable", "POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `","error_code":"x"}`, 400, "validation_error"},
+		{"missing_error_code", "POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `","retryable":false}`, 400, "validation_error"},
+		{"bad_error_code", "POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `","retryable":false,"error_code":"Bad Code"}`, 400, "validation_error"},
+		{"long_error_message", "POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `","retryable":false,"error_code":"x","error_message":"` + strings.Repeat("m", 1025) + `"}`, 400, "validation_error"},
+		{"worker_id_is_token", "POST", "/v1/workers/claim", `{"worker_id":"` + testWorkerToken + `","task_types":["a"],"max_tasks":1}`, 400, "invalid_worker_id"},
 		{"bad_attempts_id", "GET", "/v1/tasks/nope/attempts", "", 400, "invalid_task_id"},
 		{"body_too_large", "POST", "/v1/tasks/" + task + "/complete", `{"lease_token":"` + tok + `","result":"` + strings.Repeat("r", maxWorkerBody) + `"}`, 413, "request_too_large"},
 	}
+	storeChecked := map[string]bool{"result_too_large": true, "missing_error_code": true, "bad_error_code": true, "long_error_message": true}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeWorkerStore{}
@@ -194,8 +217,14 @@ func TestWorkerRequestValidation(t *testing.T) {
 			if rec.Code != tc.status || e.Error.Code != tc.code {
 				t.Fatalf("= %d %q, want %d %q (%s)", rec.Code, e.Error.Code, tc.status, tc.code, rec.Body.String())
 			}
-			if store.calls != 0 {
-				t.Fatalf("store called on invalid request")
+			// Body fields are checked by the store under a live lease, so a
+			// retried ack can still replay; everything else never reaches it.
+			want := 0
+			if storeChecked[tc.name] {
+				want = 1
+			}
+			if store.calls != want {
+				t.Fatalf("store calls = %d, want %d", store.calls, want)
 			}
 		})
 	}
@@ -220,7 +249,7 @@ func TestWorkerStoreErrorMapping(t *testing.T) {
 		{"POST", "/v1/workers/claim", `{"worker_id":"w","task_types":["a"],"max_tasks":1}`},
 		{"POST", "/v1/tasks/" + task + "/heartbeat", `{"lease_token":"` + tok + `"}`},
 		{"POST", "/v1/tasks/" + task + "/complete", `{"lease_token":"` + tok + `"}`},
-		{"POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `","error_code":"x"}`},
+		{"POST", "/v1/tasks/" + task + "/fail", `{"lease_token":"` + tok + `","retryable":false,"error_code":"x"}`},
 		{"GET", "/v1/tasks/" + task + "/attempts", ""},
 	}
 	errs := []struct {
@@ -232,6 +261,8 @@ func TestWorkerStoreErrorMapping(t *testing.T) {
 		{postgres.ErrAttemptAlreadyFinished, 409, "attempt_already_finished"},
 		{postgres.ErrTaskNotFound, 404, "task_not_found"},
 		{&domain.ValidationError{Field: "result", Code: "result_too_large", Message: "m"}, 400, "result_too_large"},
+		{&domain.ValidationError{Field: "result", Code: "invalid_result", Message: "m"}, 400, "invalid_result"},
+		{&domain.ValidationError{Field: "error_code", Code: "invalid_error_code", Message: "m"}, 400, "validation_error"},
 		{postgres.NewError("op", postgres.ReasonDatabaseUnavailable, "", true, postgres.ErrDatabaseUnavailable), 503, "database_unavailable"},
 		{postgres.NewError("op", postgres.ReasonDatabaseTimeout, "", true, postgres.ErrDatabaseTimeout), 503, "database_timeout"},
 		{postgres.NewError("op", postgres.ReasonShuttingDown, "", false, postgres.ErrShuttingDown), 503, "shutting_down"},
@@ -297,7 +328,7 @@ func TestWorkerLogsNeverCarrySecretsOrPayloads(t *testing.T) {
 	doWorker(t, h, "POST", "/v1/workers/claim", auth, `{"worker_id":"w","task_types":["synthetic"],"max_tasks":1}`)
 	doWorker(t, h, "POST", "/v1/tasks/"+ts+"/heartbeat", auth, `{"lease_token":"`+tok.String()+`"}`)
 	doWorker(t, h, "POST", "/v1/tasks/"+ts+"/complete", auth, `{"lease_token":"`+tok.String()+`","result":{"r":"RESULT-SENTINEL"}}`)
-	doWorker(t, h, "POST", "/v1/tasks/"+ts+"/fail", auth, `{"lease_token":"`+tok.String()+`","error_code":"x","error_message":"MESSAGE-SENTINEL"}`)
+	doWorker(t, h, "POST", "/v1/tasks/"+ts+"/fail", auth, `{"lease_token":"`+tok.String()+`","retryable":false,"error_code":"x","error_message":"MESSAGE-SENTINEL"}`)
 	doWorker(t, h, "GET", "/v1/tasks/"+ts+"/attempts", auth, "")
 	doWorker(t, h, "POST", "/v1/workers/claim", "Bearer "+testWorkerToken+"-WRONG", `{}`)
 	store.err = postgres.ErrLeaseLost
@@ -311,5 +342,48 @@ func TestWorkerLogsNeverCarrySecretsOrPayloads(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Fatalf("log contains %q:\n%s", secret, out)
 		}
+	}
+}
+
+func TestWorkerRetriedAckReplaysWhateverBody(t *testing.T) {
+	task := mustUUID(t).String()
+	tok := mustUUID(t).String()
+	auth := "Bearer " + testWorkerToken
+	exec := testExecConfig()
+	big := `"` + strings.Repeat("r", exec.MaxTaskResultBytes) + `"`
+	bodies := []struct{ path, body string }{
+		{"/complete", `{"lease_token":"` + tok + `","result":` + big + `}`},
+		{"/fail", `{"lease_token":"` + tok + `","retryable":false,"error_code":"Bad Code"}`},
+	}
+	for _, b := range bodies {
+		store := &fakeWorkerStore{replay: true, ack: domain.AckOutcome{Status: domain.TaskStateSucceeded, Attempt: 1, Replayed: true}}
+		h := newWorkerTestHandler(store, exec, nil)
+		rec, _ := doWorker(t, h, "POST", "/v1/tasks/"+task+b.path, auth, b.body)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"replayed":true`) {
+			t.Fatalf("%s retried ack = %d %s, want 200 replayed", b.path, rec.Code, rec.Body.String())
+		}
+	}
+	store := &fakeWorkerStore{}
+	h := newWorkerTestHandler(store, exec, nil)
+	doWorker(t, h, "POST", "/v1/tasks/"+task+"/complete", auth, `{"lease_token":"`+tok+`","result":{}}`)
+	if store.lastMaxResult != exec.MaxTaskResultBytes {
+		t.Fatalf("store result limit = %d, want configured %d", store.lastMaxResult, exec.MaxTaskResultBytes)
+	}
+}
+
+func TestWorkerRequestIDNeverEchoesToken(t *testing.T) {
+	var logs bytes.Buffer
+	h := newWorkerTestHandler(&fakeWorkerStore{}, testExecConfig(), slog.New(slog.NewJSONHandler(&logs, nil)))
+	req := httptest.NewRequest("POST", "/v1/workers/claim", strings.NewReader(`{"worker_id":"w","task_types":["a"],"max_tasks":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testWorkerToken)
+	req.Header.Set("X-Request-Id", testWorkerToken)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("claim = %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Header().Get("X-Request-Id"), testWorkerToken) || strings.Contains(rec.Body.String(), testWorkerToken) || strings.Contains(logs.String(), testWorkerToken) {
+		t.Fatalf("worker token echoed via X-Request-Id")
 	}
 }

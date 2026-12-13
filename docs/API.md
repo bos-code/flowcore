@@ -252,7 +252,7 @@ Registered only when the store is present **and** `FLOWCORE_WORKER_TOKEN` is set
 
 ### `POST /v1/workers/claim`
 
-Request: `{"worker_id": "w-1", "task_types": ["email"], "max_tasks": 10}`. `worker_id` 1–128 bytes, no control characters. `task_types` 1–32 distinct, non-blank names. `max_tasks` 1 to `FLOWCORE_CLAIM_MAX_BATCH` (default 32, at most 256).
+Request: `{"worker_id": "w-1", "task_types": ["email"], "max_tasks": 10}`. `worker_id` 1–128 bytes, no control characters, and never the worker token. `task_types` 1–32 distinct, non-blank names. `max_tasks` 1 to `FLOWCORE_CLAIM_MAX_BATCH` (default 32, at most 256).
 
 `200 OK`:
 
@@ -275,13 +275,13 @@ Request: `{"lease_token": "…"}`. `200 OK`: `{"lease_expires_at": "…"}` (exte
 
 ### `POST /v1/tasks/{task_id}/complete`
 
-Request: `{"lease_token": "…", "result": {…}}`. `result` is optional; `null` stores nothing; at most 64 KiB of JSON.
+Request: `{"lease_token": "…", "result": {…}}`. `result` is optional; `null` stores nothing. Size limit: `FLOWCORE_MAX_TASK_RESULT_BYTES` of raw JSON (default 16 KiB, at most 64 KiB); the database also caps the stored `jsonb` text at 64 KiB, which can be longer than the raw JSON, and returns `result_too_large` if it is exceeded. A value `jsonb` cannot store (such as `\u0000`) gets `invalid_result`.
 
 ### `POST /v1/tasks/{task_id}/fail`
 
-Request: `{"lease_token": "…", "retryable": true, "error_code": "upstream_timeout", "error_message": "…"}`. `error_code` 1–64 bytes of `[a-z0-9_.-]`, required; `error_message` at most 1024 bytes and only with a code. A retryable failure with attempts left moves the task to `retry_wait` with full-jitter exponential backoff; otherwise it fails permanently.
+Request: `{"lease_token": "…", "retryable": true, "error_code": "upstream_timeout", "error_message": "…"}`. `retryable` is required. `error_code` 1–64 bytes of `[a-z0-9_.-]`, required; `error_message` at most `FLOWCORE_MAX_ERROR_MESSAGE_BYTES` (default and maximum 1024 bytes). A retryable failure with attempts left moves the task to `retry_wait` with full-jitter exponential backoff; otherwise it fails permanently.
 
-**Ack response** (`complete` and `fail`, `200 OK`): `{"status": "succeeded", "attempt": 1, "next_run_at": null, "replayed": false}`. A duplicate ack with the same token and the same outcome class returns the stored outcome with `"replayed": true` and does not re-validate the body; `next_run_at` is `null` on a replay once the task has moved on.
+**Ack response** (`complete` and `fail`, `200 OK`): `{"status": "succeeded", "attempt": 1, "next_run_at": null, "replayed": false}`. A duplicate ack with the same token and the same outcome class returns the stored outcome with `"replayed": true`; `result`, `error_code` and `error_message` are not re-validated on a replay; `next_run_at` is `null` on a replay once the task has moved on.
 
 ### `GET /v1/tasks/{task_id}/attempts`
 
@@ -291,7 +291,7 @@ Request: `{"lease_token": "…", "retryable": true, "error_code": "upstream_time
 
 | HTTP Status | `error.code` | Condition |
 |---|---|---|
-| `400` | `invalid_worker_id`, `invalid_task_types`, `invalid_task_id`, `invalid_lease_token`, `validation_error`, `result_too_large`, `invalid_json` | Request validation |
+| `400` | `invalid_worker_id`, `invalid_task_types`, `invalid_task_id`, `invalid_lease_token`, `validation_error`, `result_too_large`, `invalid_result`, `invalid_json` | Request validation |
 | `401` | `unauthorized` | Missing or wrong bearer token |
 | `404` | `task_not_found` | Unknown task |
 | `409` | `lease_lost` | Token is not the live lease (expired, recovered by the sweeper, or superseded) |

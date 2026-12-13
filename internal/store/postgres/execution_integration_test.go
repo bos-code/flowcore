@@ -202,8 +202,17 @@ func TestPhase04CompleteValidatesBodyOnLiveLease(t *testing.T) {
 	if n := queryCount(t, dsn, `SELECT count(*) FROM flowcore.task_attempts WHERE outcome = 'running'`); n != 1 {
 		t.Fatalf("running attempts after rejected acks = %d, want 1", n)
 	}
-	if out, err := s.CompleteTask(ctx, c.TaskID, c.LeaseToken, []byte(`{"ok":1}`), noDelay); err != nil || out.Status != domain.TaskStateSucceeded {
-		t.Fatalf("valid complete after rejections = %+v, %v", out, err)
+	if _, err := s.Complete(ctx, postgres.CompleteParams{TaskID: c.TaskID, LeaseToken: c.LeaseToken, Result: []byte(`"0123456789"`), MaxResultBytes: 8, Backoff: noDelay}); !errors.As(err, &ve) || ve.Code != "result_too_large" {
+		t.Fatalf("Complete over caller limit err = %v, want result_too_large", err)
+	}
+	if _, err := s.FailTask(ctx, postgres.FailParams{TaskID: c.TaskID, LeaseToken: c.LeaseToken, ErrorCode: "x", ErrorMessage: "0123456789", MaxErrorMessageBytes: 4}); !errors.As(err, &ve) {
+		t.Fatalf("FailTask over caller message limit err = %v, want validation error", err)
+	}
+	if out, err := s.Complete(ctx, postgres.CompleteParams{TaskID: c.TaskID, LeaseToken: c.LeaseToken, Result: []byte(`{"ok":1}`), MaxResultBytes: 8, Backoff: noDelay}); err != nil || out.Status != domain.TaskStateSucceeded {
+		t.Fatalf("Complete within caller limit = %+v, %v", out, err)
+	}
+	if out, err := s.Complete(ctx, postgres.CompleteParams{TaskID: c.TaskID, LeaseToken: c.LeaseToken, Result: []byte(`"0123456789"`), MaxResultBytes: 8, Backoff: noDelay}); err != nil || !out.Replayed {
+		t.Fatalf("retried ack over caller limit = %+v, %v; want replay", out, err)
 	}
 }
 

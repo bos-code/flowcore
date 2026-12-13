@@ -36,7 +36,7 @@ const (
 type WorkerStore interface {
 	ClaimTasks(ctx context.Context, p postgres.ClaimParams) ([]domain.ClaimedTask, error)
 	Heartbeat(ctx context.Context, taskID, token domain.UUID, lease time.Duration) (time.Time, error)
-	CompleteTask(ctx context.Context, taskID, token domain.UUID, result []byte, backoff postgres.BackoffFunc) (domain.AckOutcome, error)
+	Complete(ctx context.Context, p postgres.CompleteParams) (domain.AckOutcome, error)
 	FailTask(ctx context.Context, p postgres.FailParams) (domain.AckOutcome, error)
 	ListTaskAttempts(ctx context.Context, taskID domain.UUID) ([]domain.TaskAttempt, error)
 }
@@ -62,12 +62,15 @@ func registerWorkerRoutes(mux *http.ServeMux, deps ServerDependencies, limits co
 	if rng == nil {
 		rng = globalRand{}
 	}
+	exec := deps.Execution
+	tokenHash := sha256.Sum256([]byte(exec.WorkerToken))
+	exec.WorkerToken = "" // keep only the digest for the server's lifetime
 	s := &workerServer{
 		store:     deps.Workers,
-		exec:      deps.Execution,
+		exec:      exec,
 		limits:    limits,
 		logger:    deps.Logger,
-		tokenHash: sha256.Sum256([]byte(deps.Execution.WorkerToken)),
+		tokenHash: tokenHash,
 		rng:       rng,
 	}
 	mux.HandleFunc("POST /v1/workers/claim", s.auth(opClaimTasks, s.handleClaim))
@@ -85,7 +88,7 @@ type workerHandler func(w http.ResponseWriter, r *http.Request, reqID string, st
 func (s *workerServer) auth(op string, next workerHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		reqID := resolveRequestID(r)
+		reqID := s.requestID(r)
 		header := r.Header.Get("Authorization")
 		ok := false
 		if len(header) > len(bearerPrefix) && strings.EqualFold(header[:len(bearerPrefix)], bearerPrefix) {
@@ -135,6 +138,12 @@ func (s *workerServer) handleClaim(w http.ResponseWriter, r *http.Request, reqID
 	workerID, err := domain.ValidateWorkerID(req.WorkerID)
 	if err != nil {
 		s.fail(w, r, reqID, opClaimTasks, start, "", validationAs(err, "invalid_worker_id", "worker_id is invalid"))
+		return
+	}
+	if s.isToken(workerID) {
+		// worker_id is logged and stored, so it must never be the credential.
+		s.fail(w, r, reqID, opClaimTasks, start, "", validationAs(&domain.ValidationError{Field: "worker_id", Code: "invalid_worker_id",
+			Message: "worker_id must not be the worker token"}, "invalid_worker_id", "worker_id is invalid"))
 		return
 	}
 	types, err := domain.ValidateClaimTaskTypes(req.TaskTypes, s.limits.MaxTaskTypeBytes)
@@ -224,12 +233,10 @@ func (s *workerServer) handleComplete(w http.ResponseWriter, r *http.Request, re
 	if bytes.Equal(result, []byte("null")) {
 		result = nil
 	}
-	if len(result) > s.exec.MaxTaskResultBytes {
-		s.fail(w, r, reqID, opCompleteTask, start, taskID.String(), classifiedError{statusCode: http.StatusBadRequest, code: "result_too_large",
-			message: fmt.Sprintf("result exceeds maximum allowed size of %d bytes", s.exec.MaxTaskResultBytes)})
-		return
-	}
-	out, err := s.store.CompleteTask(r.Context(), taskID, token, result, s.backoff)
+	// Size and validity are checked by the store only for a live lease, so a
+	// retried ack replays its recorded outcome whatever body it carries.
+	out, err := s.store.Complete(r.Context(), postgres.CompleteParams{TaskID: taskID, LeaseToken: token, Result: result,
+		MaxResultBytes: s.exec.MaxTaskResultBytes, Backoff: s.backoff})
 	if err != nil {
 		s.fail(w, r, reqID, opCompleteTask, start, taskID.String(), classifyWorkerError(err))
 		return
@@ -239,7 +246,7 @@ func (s *workerServer) handleComplete(w http.ResponseWriter, r *http.Request, re
 
 type failRequest struct {
 	LeaseToken   string `json:"lease_token"`
-	Retryable    bool   `json:"retryable"`
+	Retryable    *bool  `json:"retryable"`
 	ErrorCode    string `json:"error_code"`
 	ErrorMessage string `json:"error_message"`
 }
@@ -258,16 +265,15 @@ func (s *workerServer) handleFail(w http.ResponseWriter, r *http.Request, reqID 
 	if !ok {
 		return
 	}
-	if err := domain.ValidateErrorCode(req.ErrorCode); err != nil {
-		s.fail(w, r, reqID, opFailTask, start, taskID.String(), validationAs(err, "validation_error", "request validation failed"))
+	if req.Retryable == nil {
+		s.fail(w, r, reqID, opFailTask, start, taskID.String(), validationAs(&domain.ValidationError{Field: "retryable", Code: "missing_retryable",
+			Message: "retryable is required"}, "validation_error", "request validation failed"))
 		return
 	}
-	if err := domain.ValidateErrorMessage(req.ErrorMessage, s.exec.MaxErrorMessageBytes); err != nil {
-		s.fail(w, r, reqID, opFailTask, start, taskID.String(), validationAs(err, "validation_error", "request validation failed"))
-		return
-	}
-	out, err := s.store.FailTask(r.Context(), postgres.FailParams{TaskID: taskID, LeaseToken: token, Retryable: req.Retryable,
-		ErrorCode: req.ErrorCode, ErrorMessage: req.ErrorMessage, Backoff: s.backoff})
+	// error_code and error_message are checked by the store only for a live
+	// lease, so a retried ack replays its recorded outcome.
+	out, err := s.store.FailTask(r.Context(), postgres.FailParams{TaskID: taskID, LeaseToken: token, Retryable: *req.Retryable,
+		ErrorCode: req.ErrorCode, ErrorMessage: req.ErrorMessage, MaxErrorMessageBytes: s.exec.MaxErrorMessageBytes, Backoff: s.backoff})
 	if err != nil {
 		s.fail(w, r, reqID, opFailTask, start, taskID.String(), classifyWorkerError(err))
 		return
@@ -362,10 +368,31 @@ func classifyWorkerError(err error) classifiedError {
 		return classifiedError{statusCode: http.StatusNotFound, code: "task_not_found", message: "task not found"}
 	}
 	var ve *domain.ValidationError
-	if errors.As(err, &ve) && ve.Code == "result_too_large" {
-		return classifiedError{statusCode: http.StatusBadRequest, code: "result_too_large", message: "result exceeds the stored size limit"}
+	if errors.As(err, &ve) {
+		switch ve.Code {
+		case "result_too_large":
+			return classifiedError{statusCode: http.StatusBadRequest, code: "result_too_large", message: "result exceeds the maximum allowed size"}
+		case "invalid_result":
+			return classifiedError{statusCode: http.StatusBadRequest, code: "invalid_result", message: "result must be JSON that PostgreSQL jsonb can store"}
+		}
+		return validationAs(err, "validation_error", "request validation failed")
 	}
 	return classifyStoreError(err)
+}
+
+// isToken reports whether v is the worker token, by digest in constant time.
+func (s *workerServer) isToken(v string) bool {
+	h := sha256.Sum256([]byte(v))
+	return subtle.ConstantTimeCompare(h[:], s.tokenHash[:]) == 1
+}
+
+// requestID never echoes a client X-Request-Id equal to the worker token, so
+// the token cannot reach logs or response headers that way.
+func (s *workerServer) requestID(r *http.Request) string {
+	if id := r.Header.Get("X-Request-Id"); id != "" && s.isToken(id) {
+		r.Header.Del("X-Request-Id")
+	}
+	return resolveRequestID(r)
 }
 
 // validationAs reports a validation error under a fixed top-level code with
