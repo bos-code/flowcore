@@ -96,6 +96,20 @@ func TestRunFailsFastOnInvalidConfigAndRedactsSecrets(t *testing.T) {
 		assertNoSecrets(t, err.Error()+"\n"+logs.String(), "secret_user", "secret_pass")
 	})
 
+	t.Run("invalid_worker_token", func(t *testing.T) {
+		t.Setenv("FLOWCORE_LISTEN_ADDR", reserveLoopbackPort(t))
+		t.Setenv("FLOWCORE_DATABASE_URL", "postgres://secret_user:secret_pass@127.0.0.1:5432/flowcore?sslmode=disable")
+		t.Setenv("FLOWCORE_WORKER_TOKEN", "worker_tok_secret_short")
+
+		var logs syncLogBuffer
+		log := slog.New(slog.NewJSONHandler(&logs, nil))
+		err := run(context.Background(), log, runOptions{})
+		if err == nil {
+			t.Fatal("expected error for a short FLOWCORE_WORKER_TOKEN")
+		}
+		assertNoSecrets(t, err.Error()+"\n"+logs.String(), "secret_user", "secret_pass", "worker_tok_secret")
+	})
+
 	t.Run("invalid_limits_config", func(t *testing.T) {
 		t.Setenv("FLOWCORE_LISTEN_ADDR", reserveLoopbackPort(t))
 		t.Setenv("FLOWCORE_DATABASE_URL", "postgres://secret_user:secret_pass@127.0.0.1:5432/flowcore?sslmode=disable")
@@ -120,6 +134,7 @@ func TestRunOptionBStartupAndCleanShutdown(t *testing.T) {
 	t.Setenv("FLOWCORE_DB_CONNECT_TIMEOUT", "150ms")
 	t.Setenv("FLOWCORE_DB_HEALTH_TIMEOUT", "150ms")
 	t.Setenv("FLOWCORE_DB_QUERY_TIMEOUT", "1s")
+	t.Setenv("FLOWCORE_WORKER_TOKEN", "worker_tok_secret_0123456789abcdef")
 
 	var logs syncLogBuffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
@@ -183,6 +198,17 @@ func TestRunOptionBStartupAndCleanShutdown(t *testing.T) {
 	if resp.StatusCode != http.StatusServiceUnavailable || readyBody["status"] != "not_ready" {
 		t.Fatalf("/health/ready = %d %s, want 503 not_ready", resp.StatusCode, readyBytes)
 	}
+
+	// Worker endpoints are wired when FLOWCORE_WORKER_TOKEN is set: a request
+	// without the token is rejected before any database access.
+	resp, err = client.Post("http://"+info.addr+"/v1/workers/claim", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("POST /v1/workers/claim: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("/v1/workers/claim without token = %d, want 401", resp.StatusCode)
+	}
 	if readyBody["reason"] != postgres.ReasonDatabaseUnavailable && readyBody["reason"] != postgres.ReasonDatabaseTimeout {
 		t.Fatalf("/health/ready reason = %q, want database_unavailable or database_timeout", readyBody["reason"])
 	}
@@ -207,7 +233,7 @@ func TestRunOptionBStartupAndCleanShutdown(t *testing.T) {
 	}
 
 	logText := logs.String()
-	assertNoSecrets(t, logText, "secret_user", "secret_pass", "tok_secret")
+	assertNoSecrets(t, logText, "secret_user", "secret_pass", "tok_secret", "worker_tok_secret")
 	for _, msg := range []string{"database pool configured", "flowcore listening", "shutting down server", "server shutdown complete"} {
 		if !strings.Contains(logText, msg) {
 			t.Fatalf("expected log message %q in:\n%s", msg, logText)

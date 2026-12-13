@@ -240,6 +240,69 @@ All Phase 03 `/v1/jobs*` error responses use a single sanitized JSON envelope:
 
 ---
 
-## Deferred Routes (NOT implemented — Phase 04+)
+## Implemented Phase 04 Worker Endpoints (`internal/api/workers.go`)
 
-`POST /v1/workers/claim`, `POST /v1/tasks/{id}/heartbeat`, `POST /v1/tasks/{id}/complete`, and `POST /v1/tasks/{id}/fail` are **not implemented** in Phase 03 and return `404 Not Found` from `http.ServeMux`. Do not treat worker claim, heartbeat, or execution routes as an active contract yet.
+Registered only when the store is present **and** `FLOWCORE_WORKER_TOKEN` is set (ADR-035). Without a token every route below returns `404 Not Found`.
+
+**Auth.** Every request needs `Authorization: Bearer <FLOWCORE_WORKER_TOKEN>` (scheme case-insensitive). The token is compared by SHA-256 digest in constant time. A missing or wrong token gets `401 unauthorized` with `WWW-Authenticate: Bearer realm="flowcore-worker"`, before the store is touched.
+
+**Bodies.** `Content-Type: application/json`, at most 128 KiB, a single JSON object, unknown fields and trailing data rejected (same rules as `POST /v1/jobs`).
+
+**Guarantee.** Execution is at-least-once. A handler may run more than once for the same task; workers must make side effects idempotent.
+
+### `POST /v1/workers/claim`
+
+Request: `{"worker_id": "w-1", "task_types": ["email"], "max_tasks": 10}`. `worker_id` 1–128 bytes, no control characters. `task_types` 1–32 distinct, non-blank names. `max_tasks` 1 to `FLOWCORE_CLAIM_MAX_BATCH` (default 32, at most 256).
+
+`200 OK`:
+
+```json
+{
+  "lease_duration_ms": 30000,
+  "heartbeat_interval_ms": 10000,
+  "tasks": [
+    {"task_id": "…", "job_id": "…", "task_type": "email", "payload": {}, "attempt": 1,
+     "max_attempts": 3, "lease_token": "…", "lease_expires_at": "2026-12-13T07:00:30Z"}
+  ]
+}
+```
+
+`tasks` is `[]` when nothing is ready. Tasks are leased oldest `next_run_at` first per type, with `FOR UPDATE SKIP LOCKED`, so concurrent claimers never get the same task.
+
+### `POST /v1/tasks/{task_id}/heartbeat`
+
+Request: `{"lease_token": "…"}`. `200 OK`: `{"lease_expires_at": "…"}` (extended by the configured lease duration, from the database clock).
+
+### `POST /v1/tasks/{task_id}/complete`
+
+Request: `{"lease_token": "…", "result": {…}}`. `result` is optional; `null` stores nothing; at most 64 KiB of JSON.
+
+### `POST /v1/tasks/{task_id}/fail`
+
+Request: `{"lease_token": "…", "retryable": true, "error_code": "upstream_timeout", "error_message": "…"}`. `error_code` 1–64 bytes of `[a-z0-9_.-]`, required; `error_message` at most 1024 bytes and only with a code. A retryable failure with attempts left moves the task to `retry_wait` with full-jitter exponential backoff; otherwise it fails permanently.
+
+**Ack response** (`complete` and `fail`, `200 OK`): `{"status": "succeeded", "attempt": 1, "next_run_at": null, "replayed": false}`. A duplicate ack with the same token and the same outcome class returns the stored outcome with `"replayed": true` and does not re-validate the body; `next_run_at` is `null` on a replay once the task has moved on.
+
+### `GET /v1/tasks/{task_id}/attempts`
+
+`200 OK`: `{"task_id": "…", "attempts": [{"attempt": 1, "worker_id": "w-1", "outcome": "succeeded", "started_at": "…", "finished_at": "…", "heartbeat_at": null, "lease_expires_at": "…", "error_code": null, "error_message": null}]}`. Lease tokens and results are never returned.
+
+### Worker error codes
+
+| HTTP Status | `error.code` | Condition |
+|---|---|---|
+| `400` | `invalid_worker_id`, `invalid_task_types`, `invalid_task_id`, `invalid_lease_token`, `validation_error`, `result_too_large`, `invalid_json` | Request validation |
+| `401` | `unauthorized` | Missing or wrong bearer token |
+| `404` | `task_not_found` | Unknown task |
+| `409` | `lease_lost` | Token is not the live lease (expired, recovered by the sweeper, or superseded) |
+| `409` | `attempt_already_finished` | Token finished with a different outcome class |
+| `413` / `415` | `request_too_large` / `unsupported_media_type` | Body limits |
+| `503` | as for `/v1/jobs` | Database unavailable, timeout or shutting down |
+
+Logs for these routes carry only `request_id`, `operation`, `duration_ms`, `outcome`, `status_code` and ids; never tokens, payloads, results or error messages.
+
+---
+
+## Deferred Routes
+
+None of the Phase 04 worker routes are deferred any more. Job cancellation and admin routes remain out of scope.
