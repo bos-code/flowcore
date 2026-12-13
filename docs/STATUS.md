@@ -33,7 +33,7 @@ The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 
 - Phase 04 P2 (`feat/phase04-store-execution`, PR #31, merged as `1e58973`): store claim, heartbeat, complete, fail, sweep and attempt listing with integration and concurrency tests.
 - Phase 04 P3 (`feat/phase04-worker-api`, PR #32, merged as `ed436cc`): worker HTTP endpoints behind a shared bearer token.
-- Phase 04 P4 (`feat/phase04-engine-sweeper`): expired-lease sweeper in `cmd/flowcore` with ordered shutdown.
+- Phase 04 P4 (`feat/phase04-engine-sweeper`, PR #33, merged as `d19b4e0`): expired-lease sweeper in `cmd/flowcore` with ordered shutdown.
 - Phase 04 P5 (`feat/phase04-go-sdk-worker`): Go worker SDK and `cmd/worker` with synthetic handlers.
 
 ## Not implemented
