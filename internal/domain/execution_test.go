@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"math"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -96,5 +97,13 @@ func TestExecutionFieldValidation(t *testing.T) {
 	}
 	if err := ValidateErrorMessage("line\nbreak", 1024); !errors.Is(err, ErrValidation) {
 		t.Error("control character accepted")
+	}
+}
+
+func TestBackoffMaxCeilingDoesNotPanic(t *testing.T) {
+	p := BackoffPolicy{Base: time.Duration(math.MaxInt64), Cap: time.Duration(math.MaxInt64)}
+	d := Backoff(1, p, rand.New(rand.NewPCG(1, 2)))
+	if d < 0 {
+		t.Fatalf("Backoff = %v, want non-negative", d)
 	}
 }

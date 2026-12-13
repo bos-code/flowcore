@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -134,6 +135,9 @@ func Backoff(failedAttempt int, p BackoffPolicy, rng RandSource) time.Duration {
 	ceiling := BackoffCeiling(failedAttempt, p)
 	if ceiling <= 0 || rng == nil {
 		return ceiling
+	}
+	if int64(ceiling) == math.MaxInt64 {
+		return time.Duration(rng.Int64N(math.MaxInt64))
 	}
 	return time.Duration(rng.Int64N(int64(ceiling) + 1))
 }

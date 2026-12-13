@@ -2,7 +2,9 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +82,11 @@ func TestLoadExecutionConfigRejects(t *testing.T) {
 		{"error_over_db_cap", map[string]string{"FLOWCORE_MAX_ERROR_MESSAGE_BYTES": "1025"}, "FLOWCORE_MAX_ERROR_MESSAGE_BYTES"},
 		{"token_short", map[string]string{"FLOWCORE_WORKER_TOKEN": "short-secret-value"}, "FLOWCORE_WORKER_TOKEN"},
 		{"token_space", map[string]string{"FLOWCORE_WORKER_TOKEN": "0123456789abcdef 0123456789abcdef"}, "FLOWCORE_WORKER_TOKEN"},
+		{"token_nbsp", map[string]string{"FLOWCORE_WORKER_TOKEN": "0123456789abcdef\u00a00123456789abcdef"}, "FLOWCORE_WORKER_TOKEN"},
+		{"token_line_separator", map[string]string{"FLOWCORE_WORKER_TOKEN": "0123456789abcdef\u20280123456789abcdef"}, "FLOWCORE_WORKER_TOKEN"},
+		{"token_c1_control", map[string]string{"FLOWCORE_WORKER_TOKEN": "0123456789abcdef\u00850123456789abcdef"}, "FLOWCORE_WORKER_TOKEN"},
+		{"token_zero_width", map[string]string{"FLOWCORE_WORKER_TOKEN": "0123456789abcdef\u200b0123456789abcdef"}, "FLOWCORE_WORKER_TOKEN"},
+		{"token_invalid_utf8", map[string]string{"FLOWCORE_WORKER_TOKEN": "0123456789abcdef\xff0123456789abcdef"}, "FLOWCORE_WORKER_TOKEN"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,5 +116,25 @@ func TestExecutionConfigNeverLogsToken(t *testing.T) {
 		if !strings.Contains(out, "worker_endpoints") {
 			t.Fatalf("missing worker_endpoints flag: %s", out)
 		}
+	}
+}
+
+func TestExecutionConfigHeartbeatHalfLeaseNoOverflow(t *testing.T) {
+	c := DefaultExecutionConfig()
+	c.HeartbeatInterval = time.Duration(math.MaxInt64/2 + 1)
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "FLOWCORE_HEARTBEAT_INTERVAL") {
+		t.Fatalf("Validate() = %v, want heartbeat error", err)
+	}
+}
+
+func TestExecutionConfigJSONOmitsToken(t *testing.T) {
+	c := DefaultExecutionConfig()
+	c.WorkerToken = "abcdefghijklmnopqrstuvwxyz0123456789-secret"
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "secret") || strings.Contains(string(b), "WorkerToken") {
+		t.Fatalf("JSON leaks the worker token: %s", b)
 	}
 }

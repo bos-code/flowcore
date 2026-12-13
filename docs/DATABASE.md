@@ -159,11 +159,11 @@ The Phase 01 foundation creates the `flowcore` schema and execution tables in Po
 
 ## Phase 04 schema additions (`migrations/0002_execution_results.sql`)
 
-Additive and nullable; existing rows are not rewritten.
+Additive and nullable with no defaults, so `ADD COLUMN` is catalog-only and no row is rewritten. Every constraint below is added `NOT VALID`: PostgreSQL enforces it on every `INSERT` and `UPDATE` from then on, but skips the full-table validation scan that would otherwise run while the migration holds `ACCESS EXCLUSIVE` on `tasks` and `task_attempts`. This is safe because every pre-existing row has `NULL` in every new column, which satisfies every one of these constraints. An operator who wants `convalidated = true` can run `ALTER TABLE ... VALIDATE CONSTRAINT ...` later; it takes only `SHARE UPDATE EXCLUSIVE` and does not block reads or writes. Splitting validation into its own transaction inside the runner was not done, because the runner applies all pending migrations in one transaction by design.
 
-- `task_attempts.heartbeat_at`, `task_attempts.lease_expires_at`: finite timestamps when set.
-- `task_attempts.error_code` (1–64 bytes) and `task_attempts.error_message` (≤ 1024 bytes): allowed only on `retryable_failure`, `permanent_failure` or `lease_expired` attempts (`task_attempts_error_only_on_failure`); a message needs a code (`task_attempts_message_needs_code`).
-- `tasks.result` (`jsonb`, ≤ 65536 bytes as text): allowed only on `succeeded` tasks (`tasks_result_only_on_success`). The API cap (`FLOWCORE_MAX_TASK_RESULT_BYTES`, default 16384) is lower.
+- `task_attempts.heartbeat_at`, `task_attempts.lease_expires_at`: finite timestamps when set (`task_attempts_heartbeat_at_finite`, `task_attempts_lease_expires_at_finite`).
+- `task_attempts.error_code` (1–64 bytes, `task_attempts_error_code_length`) and `task_attempts.error_message` (≤ 1024 bytes, `task_attempts_error_message_length`): allowed only on `retryable_failure`, `permanent_failure` or `lease_expired` attempts (`task_attempts_error_only_on_failure`); a message needs a code (`task_attempts_message_needs_code`).
+- `tasks.result` (`jsonb`, ≤ 65536 bytes as text, `tasks_result_length`): allowed only on `succeeded` tasks (`tasks_result_only_on_success`). The API cap (`FLOWCORE_MAX_TASK_RESULT_BYTES`, default 16384) is lower.
 - A server built with `0002` reports `schema_incompatible` against a database migrated only to `0001`, and the reverse (`TestValidateLedgerPhase04Compatibility`). The upgrade from a `0001` database with rows is covered by `TestPostgresFoundation`.
 
 ## Migration runner (`migrations/migrate.go`, `cmd/migrate`)

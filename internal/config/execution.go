@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"os"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Phase 04 execution defaults (PHASE_04.md decision D6, ADR-014).
@@ -61,7 +63,7 @@ type ExecutionConfig struct {
 	ClaimMaxBatch        int
 	MaxTaskResultBytes   int
 	MaxErrorMessageBytes int
-	WorkerToken          string
+	WorkerToken          string `json:"-"`
 }
 
 // DefaultExecutionConfig returns the D6 defaults with no worker token, which
@@ -140,7 +142,7 @@ func (c ExecutionConfig) Validate() error {
 		return fmt.Errorf("FLOWCORE_LEASE_DURATION must be between %s and %s (got %s)", MinLeaseDuration, MaxLeaseDuration, c.LeaseDuration)
 	}
 	// At least two heartbeats must fit in one lease so one lost heartbeat does not lose the lease.
-	if c.HeartbeatInterval < MinHeartbeatInterval || c.HeartbeatInterval*2 > c.LeaseDuration {
+	if c.HeartbeatInterval < MinHeartbeatInterval || c.HeartbeatInterval > c.LeaseDuration/2 {
 		return fmt.Errorf("FLOWCORE_HEARTBEAT_INTERVAL must be between %s and half of FLOWCORE_LEASE_DURATION (%s) (got %s)", MinHeartbeatInterval, c.LeaseDuration/2, c.HeartbeatInterval)
 	}
 	if c.BackoffBase < MinBackoffBase || c.BackoffBase > c.BackoffCap {
@@ -168,9 +170,12 @@ func (c ExecutionConfig) Validate() error {
 		if len(c.WorkerToken) < MinWorkerTokenBytes {
 			return fmt.Errorf("FLOWCORE_WORKER_TOKEN must be at least %d bytes", MinWorkerTokenBytes)
 		}
-		for i := 0; i < len(c.WorkerToken); i++ {
-			if b := c.WorkerToken[i]; b <= 0x20 || b == 0x7f {
-				return errors.New("FLOWCORE_WORKER_TOKEN must not contain whitespace or control characters")
+		if !utf8.ValidString(c.WorkerToken) {
+			return errors.New("FLOWCORE_WORKER_TOKEN must be valid UTF-8")
+		}
+		for _, r := range c.WorkerToken {
+			if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+				return errors.New("FLOWCORE_WORKER_TOKEN must not contain whitespace, control or format characters")
 			}
 		}
 	}
