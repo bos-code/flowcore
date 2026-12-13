@@ -13,4 +13,4 @@ build:
 	go build ./...
 
 fmt:
-	gofmt -w cmd internal
+	gofmt -w .
