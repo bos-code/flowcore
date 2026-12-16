@@ -110,4 +110,6 @@ See [`.env.example`](.env.example), [docs/DATABASE.md](docs/DATABASE.md), and [d
 
 Read [goals](docs/GOALS.md), [architecture](docs/ARCHITECTURE.md), [database](docs/DATABASE.md), [development](docs/DEVELOPMENT.md), [API](docs/API.md), [security model](docs/SECURITY_MODEL.md), [decisions](docs/DECISIONS.md), [requirements](docs/REQUIREMENTS.md), [test plan](docs/TEST_PLAN.md), [benchmarks](docs/BENCHMARKS.md), [defects](docs/DEFECTS.md), [status](docs/STATUS.md), [roadmap](ROADMAP.md), and [contributing](CONTRIBUTING.md).
 
+For the independent ecosystem survey, see the [durable workflow research report](docs/research/2026-12-16-durable-workflow-research.md) and [59-repository catalog](docs/research/2026-12-16-repository-catalog.csv). The survey is a dated research snapshot, not a benchmark or a product roadmap.
+
 Phase 03 benchmarks measure durable job/task persistence throughput only; no worker execution throughput claims or release tags exist. License selection is pending owner confirmation; public visibility is not permission to redistribute.
