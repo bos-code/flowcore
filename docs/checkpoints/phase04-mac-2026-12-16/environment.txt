@@ -1,0 +1,7 @@
+UTC=2026-12-16T14:52:52Z
+Revision=fe1690f52c248eb280cbf0c7f518b4dc012d7445
+Darwin 25.4.0 x86_64
+go version go1.27.5 darwin/amd64
+psql (PostgreSQL) 16.16
+Intel(R) Core(TM) i9-9880H CPU @ 2.30GHz
+17179869184

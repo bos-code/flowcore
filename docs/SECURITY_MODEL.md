@@ -83,3 +83,7 @@ Before any non-local or multi-worker production deployment:
 - HTTP-level rate limiting and per-client request/submission quotas on `/v1/*` endpoints.
 - TLS enforcement (`sslmode=require`/`verify-full`) validation for non-loopback PostgreSQL targets.
 - Log retention, audit trail, and container supply-chain pinning.
+
+## Phase 04 benchmark isolation
+
+The benchmark uses synthetic tasks and a temporary loopback database. Use a disposable PostgreSQL cluster; the setup role must be able to create and drop the test database. It is not a production tuning tool. The worker token authorizes trusted workers, not tenant isolation; external business writes need their own idempotency controls.

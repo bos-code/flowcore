@@ -1,0 +1,166 @@
+=== RUN   TestPhase04Benchmark
+    phase04_bench_test.go:51: postgres_server=16.16
+    m01_test.go:357: +0s started benchmark-server-noop-100-1-1 (pid 24436)
+    m01_test.go:357: +120ms started noop-100-1-1-0 (pid 24438)
+    phase04_bench_test.go:197: drain case=noop-100-1-1 tasks=100 workers=1 concurrency=1 submitted_ms=21 completed_ms=429 tasks_per_second=232.62 attempts=100 claim_ack_ms_p50=1.597 p95=2.060 p99=2.772 sampled_peak_server_rss_kib=13300 sampled_peak_server_pg_sessions=2 worker_http_per_task=2.010 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-100-1-8 (pid 24448)
+    m01_test.go:357: +110ms started noop-100-1-8-0 (pid 24450)
+    phase04_bench_test.go:197: drain case=noop-100-1-8 tasks=100 workers=1 concurrency=8 submitted_ms=10 completed_ms=186 tasks_per_second=535.48 attempts=100 claim_ack_ms_p50=3.089 p95=20.238 p99=23.381 sampled_peak_server_rss_kib=15160 sampled_peak_server_pg_sessions=8 worker_http_per_task=1.280 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-100-1-32 (pid 24462)
+    m01_test.go:357: +110ms started noop-100-1-32-0 (pid 24464)
+    phase04_bench_test.go:197: drain case=noop-100-1-32 tasks=100 workers=1 concurrency=32 submitted_ms=9 completed_ms=134 tasks_per_second=746.20 attempts=100 claim_ack_ms_p50=11.708 p95=33.137 p99=34.447 sampled_peak_server_rss_kib=17204 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.080 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-100-2-1 (pid 24477)
+    m01_test.go:357: +110ms started noop-100-2-1-0 (pid 24479)
+    m01_test.go:357: +120ms started noop-100-2-1-1 (pid 24480)
+    phase04_bench_test.go:197: drain case=noop-100-2-1 tasks=100 workers=2 concurrency=1 submitted_ms=9 completed_ms=241 tasks_per_second=413.87 attempts=100 claim_ack_ms_p50=1.667 p95=2.108 p99=3.997 sampled_peak_server_rss_kib=13472 sampled_peak_server_pg_sessions=2 worker_http_per_task=2.020 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-100-2-8 (pid 24487)
+    m01_test.go:357: +110ms started noop-100-2-8-0 (pid 24489)
+    m01_test.go:357: +110ms started noop-100-2-8-1 (pid 24490)
+    phase04_bench_test.go:197: drain case=noop-100-2-8 tasks=100 workers=2 concurrency=8 submitted_ms=9 completed_ms=131 tasks_per_second=763.13 attempts=100 claim_ack_ms_p50=4.550 p95=27.610 p99=27.760 sampled_peak_server_rss_kib=16180 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.300 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +10ms started benchmark-server-noop-100-2-32 (pid 24503)
+    m01_test.go:357: +110ms started noop-100-2-32-0 (pid 24506)
+    m01_test.go:357: +110ms started noop-100-2-32-1 (pid 24507)
+    phase04_bench_test.go:197: drain case=noop-100-2-32 tasks=100 workers=2 concurrency=32 submitted_ms=9 completed_ms=131 tasks_per_second=762.58 attempts=100 claim_ack_ms_p50=24.392 p95=38.568 p99=39.091 sampled_peak_server_rss_kib=17496 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.080 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +10ms started benchmark-server-noop-1000-1-1 (pid 24520)
+    m01_test.go:357: +120ms started noop-1000-1-1-0 (pid 24522)
+    phase04_bench_test.go:197: drain case=noop-1000-1-1 tasks=1000 workers=1 concurrency=1 submitted_ms=43 completed_ms=3395 tasks_per_second=294.49 attempts=1000 claim_ack_ms_p50=1.595 p95=1.934 p99=2.110 sampled_peak_server_rss_kib=16660 sampled_peak_server_pg_sessions=2 worker_http_per_task=2.001 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-1000-1-8 (pid 24584)
+    m01_test.go:357: +110ms started noop-1000-1-8-0 (pid 24586)
+    phase04_bench_test.go:197: drain case=noop-1000-1-8 tasks=1000 workers=1 concurrency=8 submitted_ms=48 completed_ms=808 tasks_per_second=1237.26 attempts=1000 claim_ack_ms_p50=2.613 p95=3.501 p99=22.872 sampled_peak_server_rss_kib=17360 sampled_peak_server_pg_sessions=9 worker_http_per_task=1.318 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-1000-1-32 (pid 24609)
+    m01_test.go:357: +110ms started noop-1000-1-32-0 (pid 24611)
+    phase04_bench_test.go:197: drain case=noop-1000-1-32 tasks=1000 workers=1 concurrency=32 submitted_ms=50 completed_ms=604 tasks_per_second=1655.06 attempts=1000 claim_ack_ms_p50=9.524 p95=14.260 p99=31.206 sampled_peak_server_rss_kib=19224 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.087 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +10ms started benchmark-server-noop-1000-2-1 (pid 24631)
+    m01_test.go:357: +110ms started noop-1000-2-1-0 (pid 24633)
+    m01_test.go:357: +110ms started noop-1000-2-1-1 (pid 24634)
+    phase04_bench_test.go:197: drain case=noop-1000-2-1 tasks=1000 workers=2 concurrency=1 submitted_ms=45 completed_ms=1785 tasks_per_second=560.22 attempts=1000 claim_ack_ms_p50=1.639 p95=2.063 p99=2.468 sampled_peak_server_rss_kib=16612 sampled_peak_server_pg_sessions=3 worker_http_per_task=2.002 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-1000-2-8 (pid 24668)
+    m01_test.go:357: +110ms started noop-1000-2-8-0 (pid 24670)
+    m01_test.go:357: +110ms started noop-1000-2-8-1 (pid 24671)
+    phase04_bench_test.go:197: drain case=noop-1000-2-8 tasks=1000 workers=2 concurrency=8 submitted_ms=50 completed_ms=609 tasks_per_second=1640.18 attempts=1000 claim_ack_ms_p50=3.819 p95=6.222 p99=15.347 sampled_peak_server_rss_kib=18240 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.315 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +10ms started benchmark-server-noop-1000-2-32 (pid 24694)
+    m01_test.go:357: +110ms started noop-1000-2-32-0 (pid 24699)
+    m01_test.go:357: +120ms started noop-1000-2-32-1 (pid 24700)
+    phase04_bench_test.go:197: drain case=noop-1000-2-32 tasks=1000 workers=2 concurrency=32 submitted_ms=55 completed_ms=496 tasks_per_second=2013.90 attempts=1000 claim_ack_ms_p50=14.730 p95=30.774 p99=41.042 sampled_peak_server_rss_kib=19816 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.080 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-10000-1-1 (pid 24719)
+    m01_test.go:357: +110ms started noop-10000-1-1-0 (pid 24721)
+    phase04_bench_test.go:197: drain case=noop-10000-1-1 tasks=10000 workers=1 concurrency=1 submitted_ms=364 completed_ms=34986 tasks_per_second=285.82 attempts=10000 claim_ack_ms_p50=1.635 p95=2.112 p99=2.850 sampled_peak_server_rss_kib=17608 sampled_peak_server_pg_sessions=2 worker_http_per_task=2.000 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-10000-1-8 (pid 25288)
+    m01_test.go:357: +110ms started noop-10000-1-8-0 (pid 25290)
+    phase04_bench_test.go:197: drain case=noop-10000-1-8 tasks=10000 workers=1 concurrency=8 submitted_ms=438 completed_ms=6704 tasks_per_second=1491.61 attempts=10000 claim_ack_ms_p50=2.688 p95=3.615 p99=4.208 sampled_peak_server_rss_kib=18804 sampled_peak_server_pg_sessions=9 worker_http_per_task=1.294 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +10ms started benchmark-server-noop-10000-1-32 (pid 25393)
+    m01_test.go:357: +110ms started noop-10000-1-32-0 (pid 25395)
+    phase04_bench_test.go:197: drain case=noop-10000-1-32 tasks=10000 workers=1 concurrency=32 submitted_ms=608 completed_ms=4395 tasks_per_second=2275.15 attempts=10000 claim_ack_ms_p50=7.937 p95=12.285 p99=15.707 sampled_peak_server_rss_kib=20564 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.078 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +10ms started benchmark-server-noop-10000-2-1 (pid 25455)
+    m01_test.go:357: +110ms started noop-10000-2-1-0 (pid 25457)
+    m01_test.go:357: +120ms started noop-10000-2-1-1 (pid 25458)
+    phase04_bench_test.go:197: drain case=noop-10000-2-1 tasks=10000 workers=2 concurrency=1 submitted_ms=374 completed_ms=18782 tasks_per_second=532.42 attempts=10000 claim_ack_ms_p50=1.788 p95=2.330 p99=3.243 sampled_peak_server_rss_kib=18312 sampled_peak_server_pg_sessions=3 worker_http_per_task=2.000 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +0s started benchmark-server-noop-10000-2-8 (pid 25730)
+    m01_test.go:357: +110ms started noop-10000-2-8-0 (pid 25732)
+    m01_test.go:357: +110ms started noop-10000-2-8-1 (pid 25733)
+    phase04_bench_test.go:197: drain case=noop-10000-2-8 tasks=10000 workers=2 concurrency=8 submitted_ms=683 completed_ms=6995 tasks_per_second=1429.56 attempts=10000 claim_ack_ms_p50=3.336 p95=5.195 p99=21.008 sampled_peak_server_rss_kib=20072 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.402 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +10ms started benchmark-server-noop-10000-2-32 (pid 25845)
+    m01_test.go:357: +110ms started noop-10000-2-32-0 (pid 25847)
+    m01_test.go:357: +120ms started noop-10000-2-32-1 (pid 25848)
+    phase04_bench_test.go:197: drain case=noop-10000-2-32 tasks=10000 workers=2 concurrency=32 submitted_ms=978 completed_ms=4704 tasks_per_second=2125.69 attempts=10000 claim_ack_ms_p50=12.620 p95=21.615 p99=50.212 sampled_peak_server_rss_kib=22276 sampled_peak_server_pg_sessions=10 worker_http_per_task=1.090 heartbeats=0 heartbeat_mean_server_ms=0.000
+    m01_test.go:357: +10ms started benchmark-server-heartbeat (pid 25913)
+    m01_test.go:357: +120ms started heartbeat-0 (pid 25915)
+    m01_test.go:357: +120ms started heartbeat-1 (pid 25916)
+    phase04_bench_test.go:197: drain case=heartbeat tasks=64 workers=2 concurrency=32 submitted_ms=9 completed_ms=2609 tasks_per_second=24.52 attempts=64 claim_ack_ms_p50=2517.877 p95=2520.803 p99=2521.387 sampled_peak_server_rss_kib=17988 sampled_peak_server_pg_sessions=10 worker_http_per_task=3.062 heartbeats=128 heartbeat_mean_server_ms=10.547
+    m01_test.go:357: +0s started benchmark-server-claim-plans (pid 25976)
+    phase04_bench_test.go:267: claim case=empty initial_queued=0 queued_at_case_start=0 batch=1 samples=30 http_ms_p50=1.335 p95=2.073 p99=5.115
+    phase04_bench_test.go:267: claim case=empty initial_queued=0 queued_at_case_start=0 batch=8 samples=30 http_ms_p50=1.265 p95=1.536 p99=1.582
+    phase04_bench_test.go:267: claim case=empty initial_queued=0 queued_at_case_start=0 batch=32 samples=30 http_ms_p50=1.318 p95=1.665 p99=2.177
+    phase04_bench_test.go:267: claim case=backlog initial_queued=50000 queued_at_case_start=50000 batch=1 samples=30 http_ms_p50=2.050 p95=2.509 p99=4.112
+    phase04_bench_test.go:267: claim case=backlog initial_queued=50000 queued_at_case_start=49970 batch=8 samples=30 http_ms_p50=2.712 p95=3.165 p99=3.297
+    phase04_bench_test.go:267: claim case=backlog initial_queued=50000 queued_at_case_start=49730 batch=32 samples=30 http_ms_p50=4.751 p95=5.273 p99=5.885
+    phase04_bench_test.go:313: plan claimSQL
+    phase04_bench_test.go:319: Update on tasks t  (cost=322.26..592.41 rows=32 width=142) (actual time=0.967..2.964 rows=32 loops=1)
+    phase04_bench_test.go:319:   Buffers: shared hit=1037 dirtied=4 written=4
+    phase04_bench_test.go:319:   CTE picked
+    phase04_bench_test.go:319:     ->  Limit  (cost=50.49..50.57 rows=32 width=24) (actual time=0.226..0.242 rows=32 loops=1)
+    phase04_bench_test.go:319:           Buffers: shared hit=56
+    phase04_bench_test.go:319:           ->  Sort  (cost=50.49..50.57 rows=32 width=24) (actual time=0.225..0.234 rows=32 loops=1)
+    phase04_bench_test.go:319:                 Sort Key: c.next_run_at, c.id
+    phase04_bench_test.go:319:                 Sort Method: quicksort  Memory: 27kB
+    phase04_bench_test.go:319:                 Buffers: shared hit=56
+    phase04_bench_test.go:319:                 ->  Nested Loop  (cost=0.42..49.69 rows=32 width=24) (actual time=0.145..0.196 rows=32 loops=1)
+    phase04_bench_test.go:319:                       Buffers: shared hit=56
+    phase04_bench_test.go:319:                       ->  Function Scan on unnest tt  (cost=0.00..0.01 rows=1 width=32) (actual time=0.007..0.007 rows=1 loops=1)
+    phase04_bench_test.go:319:                       ->  Subquery Scan on c  (cost=0.42..49.35 rows=32 width=24) (actual time=0.136..0.181 rows=32 loops=1)
+    phase04_bench_test.go:319:                             Buffers: shared hit=56
+    phase04_bench_test.go:319:                             ->  Limit  (cost=0.42..49.03 rows=32 width=30) (actual time=0.136..0.174 rows=32 loops=1)
+    phase04_bench_test.go:319:                                   Buffers: shared hit=56
+    phase04_bench_test.go:319:                                   ->  LockRows  (cost=0.42..10743.14 rows=7071 width=30) (actual time=0.135..0.169 rows=32 loops=1)
+    phase04_bench_test.go:319:                                         Buffers: shared hit=56
+    phase04_bench_test.go:319:                                         ->  Index Scan using tasks_claim_idx on tasks  (cost=0.42..10672.43 rows=7071 width=30) (actual time=0.121..0.133 rows=32 loops=1)
+    phase04_bench_test.go:319:                                               Index Cond: ((task_type = tt.task_type) AND (next_run_at <= statement_timestamp()))
+    phase04_bench_test.go:319:                                               Filter: (status = ANY ('{queued,retry_wait}'::text[]))
+    phase04_bench_test.go:319:                                               Buffers: shared hit=24
+    phase04_bench_test.go:319:   CTE att
+    phase04_bench_test.go:319:     ->  Insert on task_attempts  (cost=0.42..271.28 rows=32 width=196) (actual time=0.574..1.540 rows=32 loops=1)
+    phase04_bench_test.go:319:           Buffers: shared hit=470 dirtied=2 written=2
+    phase04_bench_test.go:319:           ->  Subquery Scan on "*SELECT*"  (cost=0.42..271.28 rows=32 width=196) (actual time=0.268..0.525 rows=32 loops=1)
+    phase04_bench_test.go:319:                 Buffers: shared hit=184
+    phase04_bench_test.go:319:                 ->  Nested Loop  (cost=0.42..270.88 rows=32 width=76) (actual time=0.267..0.507 rows=32 loops=1)
+    phase04_bench_test.go:319:                       Buffers: shared hit=184
+    phase04_bench_test.go:319:                       ->  CTE Scan on picked p  (cost=0.00..0.64 rows=32 width=16) (actual time=0.227..0.256 rows=32 loops=1)
+    phase04_bench_test.go:319:                             Buffers: shared hit=56
+    phase04_bench_test.go:319:                       ->  Index Scan using tasks_pkey on tasks t_1  (cost=0.42..8.44 rows=1 width=20) (actual time=0.003..0.003 rows=1 loops=32)
+    phase04_bench_test.go:319:                             Index Cond: (id = p.id)
+    phase04_bench_test.go:319:                             Buffers: shared hit=128
+    phase04_bench_test.go:319:   ->  Nested Loop  (cost=0.42..270.56 rows=32 width=142) (actual time=0.604..1.707 rows=32 loops=1)
+    phase04_bench_test.go:319:         Buffers: shared hit=598 dirtied=2 written=2
+    phase04_bench_test.go:319:         ->  CTE Scan on att  (cost=0.00..0.64 rows=32 width=112) (actual time=0.595..1.599 rows=32 loops=1)
+    phase04_bench_test.go:319:               Buffers: shared hit=470 dirtied=2 written=2
+    phase04_bench_test.go:319:         ->  Index Scan using tasks_pkey on tasks t  (cost=0.42..8.44 rows=1 width=22) (actual time=0.002..0.002 rows=1 loops=32)
+    phase04_bench_test.go:319:               Index Cond: (id = att.task_id)
+    phase04_bench_test.go:319:               Buffers: shared hit=128
+    phase04_bench_test.go:319: Planning:
+    phase04_bench_test.go:319:   Buffers: shared hit=31
+    phase04_bench_test.go:319: Planning Time: 0.527 ms
+    phase04_bench_test.go:319: Trigger for constraint task_attempts_task_id_fkey on task_attempts: time=0.754 calls=32
+    phase04_bench_test.go:319: Execution Time: 4.026 ms
+    phase04_bench_test.go:313: plan lockTaskSQL
+    phase04_bench_test.go:319: LockRows  (cost=0.42..8.45 rows=1 width=47) (actual time=0.025..0.027 rows=1 loops=1)
+    phase04_bench_test.go:319:   Buffers: shared hit=6
+    phase04_bench_test.go:319:   ->  Index Scan using tasks_pkey on tasks  (cost=0.42..8.44 rows=1 width=47) (actual time=0.018..0.020 rows=1 loops=1)
+    phase04_bench_test.go:319:         Index Cond: (id = '01a27f58-fe6d-778c-a04c-41932bb78fd6'::uuid)
+    phase04_bench_test.go:319:         Buffers: shared hit=5
+    phase04_bench_test.go:319: Planning:
+    phase04_bench_test.go:319:   Buffers: shared hit=5
+    phase04_bench_test.go:319: Planning Time: 0.076 ms
+    phase04_bench_test.go:319: Execution Time: 0.044 ms
+    phase04_bench_test.go:313: plan finishAttemptSQL
+    phase04_bench_test.go:319: Update on task_attempts  (cost=0.25..4.34 rows=0 width=0) (actual time=0.192..0.193 rows=0 loops=1)
+    phase04_bench_test.go:319:   Buffers: shared hit=21
+    phase04_bench_test.go:319:   ->  Index Scan using task_attempts_one_running_idx on task_attempts  (cost=0.25..4.34 rows=1 width=110) (actual time=0.016..0.017 rows=1 loops=1)
+    phase04_bench_test.go:319:         Index Cond: (task_id = '01a27f58-fe6d-778c-a04c-41932bb78fd6'::uuid)
+    phase04_bench_test.go:319:         Filter: ((token = 'af17c7d1-6813-4bf0-83c9-7b79969dc2f0'::uuid) AND (outcome = 'running'::text))
+    phase04_bench_test.go:319:         Buffers: shared hit=3
+    phase04_bench_test.go:319: Planning:
+    phase04_bench_test.go:319:   Buffers: shared hit=3
+    phase04_bench_test.go:319: Planning Time: 0.086 ms
+    phase04_bench_test.go:319: Execution Time: 0.222 ms
+    phase04_bench_test.go:313: plan succeedTaskSQL
+    phase04_bench_test.go:319: Update on tasks  (cost=0.42..8.44 rows=0 width=0) (actual time=0.220..0.221 rows=0 loops=1)
+    phase04_bench_test.go:319:   Buffers: shared hit=14
+    phase04_bench_test.go:319:   ->  Index Scan using tasks_pkey on tasks  (cost=0.42..8.44 rows=1 width=102) (actual time=0.012..0.013 rows=1 loops=1)
+    phase04_bench_test.go:319:         Index Cond: (id = '01a27f58-fe6d-778c-a04c-41932bb78fd6'::uuid)
+    phase04_bench_test.go:319:         Buffers: shared hit=4
+    phase04_bench_test.go:319: Planning Time: 0.063 ms
+    phase04_bench_test.go:319: Execution Time: 0.242 ms
+    phase04_bench_test.go:313: plan selectExpiredSQL
+    phase04_bench_test.go:319: Limit  (cost=0.25..8.28 rows=1 width=50) (actual time=0.133..0.180 rows=32 loops=1)
+    phase04_bench_test.go:319:   Buffers: shared hit=157
+    phase04_bench_test.go:319:   ->  LockRows  (cost=0.25..8.28 rows=1 width=50) (actual time=0.132..0.174 rows=32 loops=1)
+    phase04_bench_test.go:319:         Buffers: shared hit=157
+    phase04_bench_test.go:319:         ->  Index Scan using tasks_expired_lease_idx on tasks  (cost=0.25..8.27 rows=1 width=50) (actual time=0.116..0.139 rows=32 loops=1)
+    phase04_bench_test.go:319:               Index Cond: (lease_expires_at < statement_timestamp())
+    phase04_bench_test.go:319:               Filter: (status = 'running'::text)
+    phase04_bench_test.go:319:               Buffers: shared hit=125
+    phase04_bench_test.go:319: Planning Time: 0.102 ms
+    phase04_bench_test.go:319: Execution Time: 0.199 ms
+--- PASS: TestPhase04Benchmark (98.14s)
+PASS
+ok  	github.com/bos-code/flowcore/test/m01	98.163s

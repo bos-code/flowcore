@@ -1,6 +1,6 @@
 # Architecture
 
-## Current architecture (Phases 00–03, merged on `main`)
+## Current architecture (Phases 00–04)
 
 FlowCore is a single Go `1.27.5` module (`github.com/bos-code/flowcore`) using `github.com/jackc/pgx/v5` (`v5.13.0`) and `github.com/jackc/puddle/v2` (`v2.2.3`) for runtime PostgreSQL connectivity and durable job/task persistence, alongside a `psql`-backed schema migration CLI.
 
@@ -35,9 +35,9 @@ FlowCore is a single Go `1.27.5` module (`github.com/bos-code/flowcore`) using `
 - `migrations` (`0001_execution.sql`, `migrate.go`, `migrate_test.go`, `integration_test.go`):
   - Embedded SQL migrations, `Apply`, and `Expected() ([]ExpectedMigration, error)`.
 
-### Target packages (NOT yet implemented — deferred to Phase 04+)
+### Worker execution
 
-`cmd/worker`, `internal/engine`, `internal/worker`, `sdk/go`, and `examples` are **not implemented** in Phase 03. Phase 03 provides durable job submission, idempotency, job progress, and task pagination only; there is no `SKIP LOCKED` task claiming, worker execution loop, lease heartbeat/expiry sweeper, or retry scheduler yet.
+`cmd/worker` runs handlers registered through `sdk/go/flowcore`. Workers claim and acknowledge over the authenticated HTTP API; they do not connect directly to PostgreSQL. `internal/engine` sweeps expired leases; `internal/store/postgres` owns atomic task and attempt transitions.
 
 ## Key runtime flows
 
@@ -74,6 +74,6 @@ On `os.Interrupt` or `syscall.SIGTERM`:
 3. Wait for `srv.Serve` goroutine completion.
 4. `store.Close()` idempotently closes `*pgxpool.Pool` after HTTP draining finishes, guaranteeing `0` leaked PostgreSQL sessions (`pg_stat_activity`).
 
-## Target invariants (Phase 04+ worker execution baseline)
+## Worker execution invariants
 
-When the execution engine and workers are built in Phase 04+: at most one currently valid claim per task; expired attempts cannot mutate state; retries bounded; terminal outcomes immutable; no exactly-once claim. Phase 03 already enforces atomic acceptance of job and tasks and consistent persisted snapshot progress derivation. See [decisions](DECISIONS.md) and [execution model](EXECUTION_MODEL.md).
+at most one currently valid claim per task; expired attempts cannot mutate state; retries bounded; terminal outcomes immutable; no exactly-once claim. Phase 03 already enforces atomic acceptance of job and tasks and consistent persisted snapshot progress derivation. See [decisions](DECISIONS.md) and [execution model](EXECUTION_MODEL.md).

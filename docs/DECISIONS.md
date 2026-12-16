@@ -5,9 +5,9 @@
 | ADR | Decision | Status |
 |---|---|---|
 | 001 | Go core, single module | Established |
-| 002 | PostgreSQL as durable source of truth | Established (schema, migrations, pool connectivity, and job/task persistence queries implemented; worker claim/execution queries deferred to Phase 04+) |
+| 002 | PostgreSQL as durable source of truth | Established (schema, migrations, pool connectivity, and job/task persistence queries implemented; transactional worker claim and execution queries implemented in Phase 04) |
 | 003 | At-least-once execution, idempotent external effects | Established |
-| 004 | REST JSON first | Established for health & job management (`/health/*`, `/v1/jobs*`); worker `/v1/workers/*` and `/v1/tasks/*` endpoints deferred to Phase 04+ |
+| 004 | REST JSON first | Established for health & job management (`/health/*`, `/v1/jobs*`); worker `/v1/workers/*` and `/v1/tasks/*` endpoints implemented in Phase 04 |
 | 005 | Independent workers | Accepted (Phase 04 D2: separate processes over HTTP; see ADR-035) |
 | 006 | Transactional claims using SKIP LOCKED | Accepted (Phase 04; claim SQL in PHASE_04.md §6.3, implemented in P2) |
 | 007 | Derive progress from task states | Established (`GetJobProgress` single-query snapshot + `DeriveJobStatus` / `ComputeProgressPercent`) |
@@ -17,7 +17,7 @@
 | 011 | Apache-2.0 recommended; owner decision pending | Open |
 | 012 | Product differentiation | Open |
 | 013 | Distributed deployment | Deferred |
-| 014 | Retry/timeout defaults | Accepted (Phase 04 D6: lease 30s, heartbeat 10s, 3 attempts, full-jitter backoff base 1s cap 60s, sweep 5s; `internal/config/execution.go`; revisit with P7 benchmarks) |
+| 014 | Retry/timeout defaults | Accepted (Phase 04 D6: lease 30s, heartbeat 10s, 3 attempts, full-jitter backoff base 1s cap 60s, sweep 5s; `internal/config/execution.go`; unchanged after the synthetic P7 baseline; validate real workloads before tuning) |
 
 Record rationale, alternatives, invariants, and verification evidence before changing a decision. No extra infrastructure without measured need.
 
