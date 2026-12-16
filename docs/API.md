@@ -306,3 +306,7 @@ Logs for these routes carry only `request_id`, `operation`, `duration_ms`, `outc
 ## Deferred Routes
 
 None of the Phase 04 worker routes are deferred any more. Job cancellation and admin routes remain out of scope.
+
+## Execution and capacity
+
+The worker API can retry interrupted work; clients must not infer exactly-once business effects from a single terminal API result. The [benchmark](BENCHMARKS.md#phase-04-worker-execution-mac-baseline) uses bounded job submissions, and the [aggregate capacity target](../ROADMAP.md#capacity-goal-1000000-tasks) does not change request limits.

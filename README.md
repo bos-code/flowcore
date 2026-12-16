@@ -4,26 +4,26 @@ Self-hostable durable background job and workflow execution infrastructure, buil
 
 [![CI](https://github.com/bos-code/flowcore/actions/workflows/ci.yml/badge.svg)](https://github.com/bos-code/flowcore/actions/workflows/ci.yml)
 
-**Status: early development.** Phases 00–03 are merged on `main` (scaffold, PostgreSQL schema and migrations, connectivity and readiness, durable job submission with idempotency, progress and task pagination). **No worker execution is implemented yet**: task claiming, leases, heartbeats, retries, lease recovery and worker processes are Phase 04 ([spec](docs/phases/PHASE_04.md)). Current CI and merge state: [docs/STATUS.md](docs/STATUS.md).
+**Status: early development.** FlowCore accepts jobs durably, reports progress, and runs independent Go workers with leases, retries and recovery. The synthetic M01 crash-recovery test passed in CI and on an Intel Mac. See [project status](docs/STATUS.md) and [benchmark evidence](docs/BENCHMARKS.md).
 
 ## Why FlowCore?
 
 Applications should be able to submit long-running work, receive a tracking ID, and recover interrupted tasks without rebuilding execution infrastructure. Intended use cases include bulk imports, reports, batch processing, and multi-stage workflows.
 
-## Architecture (Phase 03 implemented vs target)
+## Architecture
 
 ```mermaid
 flowchart LR
   Client --> API["Go API server (cmd/flowcore)"]
   API -->|"/health/live, /health/ready"| API
   API -->|"/v1/jobs, /v1/jobs/{id}, /v1/jobs/{id}/tasks"| API
-  API -->|"pgxpool (Phase 02–03)"| DB[(PostgreSQL 18)]
+  API -->|"pgxpool"| DB[(PostgreSQL 18)]
   Migrate["cmd/migrate (psql)"] -->|"DDL + ledger"| DB
-  WorkerA["Worker A (Phase 04+)"] -.-> API
-  WorkerB["Worker B (Phase 04+)"] -.-> API
+  WorkerA["Worker A"] --> API
+  WorkerB["Worker B"] --> API
 ```
 
-The server coordinates work and durably persists jobs and queued tasks; future workers (Phase 04+) will claim and execute application-defined handlers. PostgreSQL is the durable source of truth. Planned execution delivery is at-least-once, not exactly-once; external side effects must be idempotent.
+The server coordinates work and durably persists jobs and queued tasks; independent workers claim and execute registered handlers over HTTP. PostgreSQL is the durable source of truth. Execution delivery is at-least-once, not exactly-once; external side effects must be idempotent.
 
 ## Quick start (Phase 03)
 
@@ -110,4 +110,4 @@ See [`.env.example`](.env.example), [docs/DATABASE.md](docs/DATABASE.md), and [d
 
 Read [goals](docs/GOALS.md), [architecture](docs/ARCHITECTURE.md), [database](docs/DATABASE.md), [development](docs/DEVELOPMENT.md), [API](docs/API.md), [security model](docs/SECURITY_MODEL.md), [decisions](docs/DECISIONS.md), [requirements](docs/REQUIREMENTS.md), [test plan](docs/TEST_PLAN.md), [benchmarks](docs/BENCHMARKS.md), [defects](docs/DEFECTS.md), [status](docs/STATUS.md), [roadmap](ROADMAP.md), and [contributing](CONTRIBUTING.md).
 
-Phase 03 benchmarks measure durable job/task persistence throughput only; no worker execution throughput claims or release tags exist. License selection is pending owner confirmation; public visibility is not permission to redistribute.
+Phase 03 benchmarks measure persistence only. Phase 04 measures synthetic worker execution separately, not production capacity. License selection is pending owner confirmation; public visibility is not permission to redistribute.

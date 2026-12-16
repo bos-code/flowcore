@@ -1,0 +1,132 @@
+{
+  "started_at": "2026-12-16T14:03:14.390181Z",
+  "finished_at": "2026-12-16T14:03:42.14686Z",
+  "duration_ms": 27756,
+  "jobs": [
+    "01a27f2a-2710-74e3-bfa4-4ad2bdec6f6c",
+    "01a27f2a-272a-7630-9db4-954a37b32a94"
+  ],
+  "tasks": 1000,
+  "expected": {
+    "synthetic.effect": 800,
+    "synthetic.flaky": 150,
+    "synthetic.permanent_fail": 50
+  },
+  "observed": {
+    "failed": 50,
+    "succeeded": 950
+  },
+  "attempt_outcomes": {
+    "lease_expired": 8,
+    "permanent_failure": 50,
+    "retryable_failure": 300,
+    "succeeded": 950
+  },
+  "attempts_by_worker": {
+    "m01-worker-a": 772,
+    "m01-worker-b": 536
+  },
+  "faults": [
+    "+4.17s started server-1 (pid 14409)",
+    "+4.32s submitted 2 jobs, 1000 tasks",
+    "+4.33s started a-1 (pid 14411)",
+    "+4.33s started b-1 (pid 14412)",
+    "+7.56s SIGKILL m01-worker-a with tasks in flight, then restart it",
+    "+7.56s started a-2 (pid 14420)",
+    "+11.6s SIGSTOP m01-worker-b for 8s (lease 5s), then SIGCONT",
+    "+20.41s restart cmd/flowcore (SIGINT, then start again)",
+    "+20.41s started server-2 (pid 14425)",
+    "+27.59s all 1000 tasks terminal after 27.588s",
+    "+27.63s started server-3 (pid 14434)"
+  ],
+  "checks": [
+    {
+      "name": "every task terminal",
+      "pass": true,
+      "detail": "0 non-terminal"
+    },
+    {
+      "name": "succeeded/failed counts match the plan",
+      "pass": true,
+      "detail": "succeeded 950 (want 950), failed 50 (want 50)"
+    },
+    {
+      "name": "each task type ended as planned",
+      "pass": true,
+      "detail": "0 tasks with an unexpected end state"
+    },
+    {
+      "name": "attempt_count equals attempt rows",
+      "pass": true,
+      "detail": "0 tasks differ"
+    },
+    {
+      "name": "no running attempts left, never two per task",
+      "pass": true,
+      "detail": "running 0, tasks with \u003e1 running 0"
+    },
+    {
+      "name": "both workers ran attempts",
+      "pass": true,
+      "detail": "attempts by worker map[m01-worker-a:772 m01-worker-b:536]"
+    },
+    {
+      "name": "SIGKILL'd worker's leases expired (F1)",
+      "pass": true,
+      "detail": "4 lease_expired attempts by m01-worker-a"
+    },
+    {
+      "name": "SIGSTOP'd worker's leases expired (F2)",
+      "pass": true,
+      "detail": "4 lease_expired attempts by m01-worker-b"
+    },
+    {
+      "name": "each succeeded task has exactly one succeeded attempt",
+      "pass": true,
+      "detail": "0 succeeded tasks without exactly one succeeded attempt; 0 terminal tasks with no attempt"
+    },
+    {
+      "name": "attempts of a task never overlapped",
+      "pass": true,
+      "detail": "0 attempts started before the previous attempt finished"
+    },
+    {
+      "name": "flaky tasks fail their planned attempts, then succeed (F7 path)",
+      "pass": true,
+      "detail": "0 flaky attempts out of plan; 300 retryable failures recorded"
+    },
+    {
+      "name": "permanent failures stop after one failing attempt (F6)",
+      "pass": true,
+      "detail": "0 permanent tasks without exactly one permanent_failure attempt"
+    },
+    {
+      "name": "each succeeded effect task has exactly one effect",
+      "pass": true,
+      "detail": "800 effects for 800 succeeded effect tasks (missing 0, extra 0, duplicate 0); 8 effect tasks ran more than one attempt"
+    },
+    {
+      "name": "API job counts match SQL",
+      "pass": true,
+      "detail": "job 01a27f2a-2710-74e3-bfa4-4ad2bdec6f6c: HTTP 200, API status partially_failed total 500 succeeded 475 failed 25; SQL succeeded 475 failed 25"
+    },
+    {
+      "name": "API job counts match SQL",
+      "pass": true,
+      "detail": "job 01a27f2a-272a-7630-9db4-954a37b32a94: HTTP 200, API status partially_failed total 500 succeeded 475 failed 25; SQL succeeded 475 failed 25"
+    },
+    {
+      "name": "no lease token, worker token or payload in logs",
+      "pass": true,
+      "detail": "3684 log lines from 6 files scanned; leaks map[]"
+    }
+  ],
+  "pass": true,
+  "environment": {
+    "concurrency_per_worker": "4",
+    "go": "go1.27.5",
+    "lease": "5s",
+    "os": "Darwin 25.4.0 x86_64",
+    "workers": "2"
+  }
+}

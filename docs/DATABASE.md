@@ -223,3 +223,7 @@ Heartbeat, complete and fail look tasks up by primary key and attempts by `(task
 - **Verified (Phase 01–03)**: Schema DDL, indexes, constraints, transactional migrations, advisory-lock serialization, `pgxpool` bounded connectivity, Option B startup, runtime schema/table/privilege/checksum verification, SQLSTATE classification, secret redaction, `/health/live` & `/health/ready`, `CreateJob` transactional + `unnest` persistence & idempotency, `GetJobProgress`, `ListJobTasks` keyset pagination, outage & restart recovery, and ordered shutdown.
 - **Implemented in Phase 04 P2–P4**: `SKIP LOCKED` task claiming, lease heartbeats, complete/fail, the expiry sweeper (`internal/engine`) and the worker endpoints.
 - **Unimplemented (Phase 04 P5+)**: the Go SDK and `cmd/worker` execution.
+
+## Phase 04 execution evidence
+
+Claims, attempt state, heartbeat renewal and lease recovery use the database clock and transactional state changes. The worker SDK talks to the API; it never receives database credentials. See the [Phase 04 execution specification](phases/PHASE_04.md) and [raw query plans](checkpoints/phase04-mac-2026-12-16/benchmark.log). The owner-machine benchmark used PostgreSQL 16.16; the full integration gate still uses PostgreSQL 18.7.

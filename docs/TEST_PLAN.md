@@ -147,3 +147,7 @@ CI runs it three times in a row in the PostgreSQL job and uploads each run's JSO
 | F12 | Handler hangs, worker healthy | Known limit (§9), fixed by M02 timeouts; no test in P6 |
 
 Benchmarks (P7) are **not run yet**.
+
+## Phase 04 owner-machine evidence
+
+The unmodified M01 script passed three times on the owner’s Intel Mac with fresh PostgreSQL 16.16 test databases. See the [dated checkpoint](checkpoints/2026-12-16-phase04-mac-evidence.md). PostgreSQL 18.7 CI is a separate gate. [P7 benchmark data](BENCHMARKS.md#phase-04-worker-execution-mac-baseline) does not replace functional or fault-injection results.

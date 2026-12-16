@@ -1,4 +1,4 @@
-# Status — December 13, 2026
+# Status — December 16, 2026
 
 This file is the single authoritative status record. Other documents link here instead of restating merge or CI state.
 
@@ -29,17 +29,16 @@ The tree at `cb4eec7` is identical to the PR #28 head `a6b9ba2`.
 - `pgxpool` store, Option B non-blocking startup, `/health/live`, `/health/ready` with schema/privilege/ledger verification, ordered graceful shutdown.
 - `POST /v1/jobs` (commit-before-ack, concurrency-safe idempotency), `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/tasks` (keyset pagination).
 
-## In progress
+## Phase 04 execution
 
-- Phase 04 P2 (`feat/phase04-store-execution`, PR #31, merged as `1e58973`): store claim, heartbeat, complete, fail, sweep and attempt listing with integration and concurrency tests.
-- Phase 04 P3 (`feat/phase04-worker-api`, PR #32, merged as `ed436cc`): worker HTTP endpoints behind a shared bearer token.
-- Phase 04 P4 (`feat/phase04-engine-sweeper`, PR #33, merged as `d19b4e0`): expired-lease sweeper in `cmd/flowcore` with ordered shutdown.
-- Phase 04 P5 (`feat/phase04-go-sdk-worker`, PR #34, merged as `963e42c`): Go worker SDK and `cmd/worker` with synthetic handlers.
-- Phase 04 P6 (`test/phase04-m01-acceptance`): M01 crash-recovery acceptance in CI (three runs per CI job), F5 ack-outage and F9 clock-skew tests, fault-to-test map in [TEST_PLAN.md](TEST_PLAN.md).
+- P2 [#31](https://github.com/bos-code/flowcore/pull/31): transactional claims, attempts, heartbeat, completion, failure and expiry recovery.
+- P3 [#32](https://github.com/bos-code/flowcore/pull/32): worker API with shared bearer-token authentication.
+- P4 [#33](https://github.com/bos-code/flowcore/pull/33): coordinator's lease-recovery loop.
+- P5 [#34](https://github.com/bos-code/flowcore/pull/34): Go SDK and sample worker.
+- P6 [#35](https://github.com/bos-code/flowcore/pull/35), merged as `fe1690f`: [three CI acceptance runs](https://github.com/bos-code/flowcore/actions/runs/49090507204). Three more passed on the owner’s Intel Mac; each accounted for 950 expected successes and 50 intentional failures. [Local evidence](checkpoints/2026-12-16-phase04-mac-evidence.md).
+- P7: [benchmark script](../scripts/phase04-bench.sh) and [results](BENCHMARKS.md#phase-04-worker-execution-mac-baseline). Closing change still needs review and green hosted checks after merge. Local measurements are not a substitute for that gate.
 
-## Not implemented
-
-Phase 04 P7: worker throughput benchmarks and closing docs. The M01 gate also needs one run on the owner's machine (`scripts/phase04-m01.sh`); that run has not happened yet.
+Cancellation and per-task timeouts remain M02. General workflow orchestration, production qualification and a real application integration are separate milestones.
 
 ## Known test-environment requirement
 

@@ -88,6 +88,48 @@ Measured on the same hardware (`windows/amd64`, Go `1.27.4`, PG `18.6`, `MaxConn
 - `/health/live` HTTP (`200` reqs): `p50 = 0.902 ms`, `p95 = 1.682 ms`, `max = 3.11 ms`
 - `/health/ready` HTTP (`200` reqs): `p50 = 1.949 ms`, `p95 = 3.308 ms`, `max = 5.061 ms`
 
-## Unimplemented Benchmarks (Deferred to Phase 04+)
+## Phase 04 worker execution Mac baseline
 
-- `SKIP LOCKED` task claim latency (`POST /v1/workers/claim`), lease heartbeat/renewal overhead, expired-lease recovery latency, and end-to-end 100 / 1,000 / 10,000 / 100,000-task worker execution throughput remain **not implemented and not measured**.
+Run `bash scripts/phase04-bench.sh` with `FLOWCORE_DATABASE_URL` pointing to a disposable loopback PostgreSQL server. The test creates and drops its own database. The full run executes all 18 cells, heartbeat load, claim samples, and query plans. `FLOWCORE_BENCH_AUX_ONLY=1` runs only the heartbeat, claims and plans for instrument troubleshooting. Do not use it for full acceptance.
+
+**16 December 2026 · Intel Core i9-9880H, 16 GiB · macOS amd64 · Go 1.27.5 · PostgreSQL 16.16.** Engine revision `fe1690f`; P7 benchmark driver in this change. [Raw output](checkpoints/phase04-mac-2026-12-16/benchmark.log) and [environment](checkpoints/phase04-mac-2026-12-16/environment.txt).
+
+Each cell starts a fresh coordinator on a separate loopback port before measurement, a pool capped at 10 connections, and real worker processes. Jobs contain at most 500 synthetic no-op tasks. Completion includes submission and polling. Claim-to-ack percentiles use PostgreSQL attempt timestamps. RSS and connections are sampled peaks, not exact maxima. HTTP requests per task include worker polls and acknowledgments but exclude the driver’s job submissions. Worker HTTP counts come from coordinator request logs rather than a counting proxy.
+
+| Tasks | Workers | Slots per worker | Submit (ms) | Complete (ms) | Tasks/s | Claim→ack p50/p95/p99 (ms) | Server RSS (KiB) | DB sessions | Worker HTTP/task |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 100 | 1 | 1 | 21 | 429 | 232.62 | 1.597 / 2.060 / 2.772 | 13300 | 2 | 2.010 |
+| 100 | 1 | 8 | 10 | 186 | 535.48 | 3.089 / 20.238 / 23.381 | 15160 | 8 | 1.280 |
+| 100 | 1 | 32 | 9 | 134 | 746.20 | 11.708 / 33.137 / 34.447 | 17204 | 10 | 1.080 |
+| 100 | 2 | 1 | 9 | 241 | 413.87 | 1.667 / 2.108 / 3.997 | 13472 | 2 | 2.020 |
+| 100 | 2 | 8 | 9 | 131 | 763.13 | 4.550 / 27.610 / 27.760 | 16180 | 10 | 1.300 |
+| 100 | 2 | 32 | 9 | 131 | 762.58 | 24.392 / 38.568 / 39.091 | 17496 | 10 | 1.080 |
+| 1000 | 1 | 1 | 43 | 3395 | 294.49 | 1.595 / 1.934 / 2.110 | 16660 | 2 | 2.001 |
+| 1000 | 1 | 8 | 48 | 808 | 1237.26 | 2.613 / 3.501 / 22.872 | 17360 | 9 | 1.318 |
+| 1000 | 1 | 32 | 50 | 604 | 1655.06 | 9.524 / 14.260 / 31.206 | 19224 | 10 | 1.087 |
+| 1000 | 2 | 1 | 45 | 1785 | 560.22 | 1.639 / 2.063 / 2.468 | 16612 | 3 | 2.002 |
+| 1000 | 2 | 8 | 50 | 609 | 1640.18 | 3.819 / 6.222 / 15.347 | 18240 | 10 | 1.315 |
+| 1000 | 2 | 32 | 55 | 496 | 2013.90 | 14.730 / 30.774 / 41.042 | 19816 | 10 | 1.080 |
+| 10000 | 1 | 1 | 364 | 34986 | 285.82 | 1.635 / 2.112 / 2.850 | 17608 | 2 | 2.000 |
+| 10000 | 1 | 8 | 438 | 6704 | 1491.61 | 2.688 / 3.615 / 4.208 | 18804 | 9 | 1.294 |
+| 10000 | 1 | 32 | 608 | 4395 | 2275.15 | 7.937 / 12.285 / 15.707 | 20564 | 10 | 1.078 |
+| 10000 | 2 | 1 | 374 | 18782 | 532.42 | 1.788 / 2.330 / 3.243 | 18312 | 3 | 2.000 |
+| 10000 | 2 | 8 | 683 | 6995 | 1429.56 | 3.336 / 5.195 / 21.008 | 20072 | 10 | 1.402 |
+| 10000 | 2 | 32 | 978 | 4704 | 2125.69 | 12.620 / 21.615 / 50.212 | 22276 | 10 | 1.090 |
+
+### Claims, heartbeat and query plans
+
+| Queue | Queued at case start | Batch | HTTP p50 (ms) | p95 (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| empty | 0 | 1 | 1.335 | 2.073 | 5.115 |
+| empty | 0 | 8 | 1.265 | 1.536 | 1.582 |
+| empty | 0 | 32 | 1.318 | 1.665 | 2.177 |
+| backlog | 50000 | 1 | 2.050 | 2.509 | 4.112 |
+| backlog | 49970 | 8 | 2.712 | 3.165 | 3.297 |
+| backlog | 49730 | 32 | 4.751 | 5.273 | 5.885 |
+
+Each claim case uses 30 requests. The backlog starts at 50,000 tasks split across bounded jobs, then shrinks as claims lease tasks. The two 32-slot workers completed 64 sleep tasks in 2609 ms, with 128 heartbeat requests averaging 10.547 ms of server request time. This latency is not a CPU overhead estimate.
+
+Rolled-back `EXPLAIN (ANALYZE, BUFFERS)` output covers the actual claim, ack lock/update, and expired-lease selection SQL. The claim and expiry plans used `tasks_claim_idx` and `tasks_expired_lease_idx`. The first probe exposed benchmark-proxy connection churn; the recorded run uses direct worker connections, per-case server ports, and coordinator request logs.
+
+The 1,000-task, two-worker × eight-slot case took 609 ms on this Mac; claim p95 stayed below 50 ms in the local backlog cases. Do not treat this as verification on the originally specified i5-6200U or under production traffic. The 50,000-task backlog was not drained, and 1,000,000 is a [future qualification target](../ROADMAP.md#capacity-goal-1000000-tasks).
